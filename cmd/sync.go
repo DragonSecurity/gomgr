@@ -46,23 +46,35 @@ var syncCmd = &cobra.Command{
 			return err
 		}
 
-		if err := util.PrintPlan(plan); err != nil {
-			return fmt.Errorf("print plan: %w", err)
-		}
-
-		if dryRun {
-			util.PrintSummary(plan)
-			util.Infof("dry-run: no changes applied")
-			if detailedExitCode && plan.HasChanges() {
-				// Silenced by Execute; the plan above is the output that matters.
-				cmd.SilenceUsage = true
-				cmd.SilenceErrors = true
-				return ErrPendingChanges
-			}
-			return nil
-		}
-		return insync.ApplyWithOptions(ctx, client, plan, insync.ApplyOptions{ContinueOnError: continueOnError})
+		return reportAndApply(cmd, plan, dryRun, detailedExitCode, func() error {
+			return insync.ApplyWithOptions(ctx, client, plan, insync.ApplyOptions{ContinueOnError: continueOnError})
+		})
 	},
+}
+
+// reportAndApply prints the plan and its summary, then either stops (dry run)
+// or calls apply. The summary is printed on both paths because it is the only
+// place warnings appear: a run without --dry used to print the plan and go
+// straight to applying it, so every warning the plan carried was dropped. That
+// is the run with nobody reviewing a dry run first (a break-glass apply), which
+// is the run that needs them most.
+func reportAndApply(cmd *cobra.Command, plan util.Plan, dry, detailedExitCode bool, apply func() error) error {
+	if err := util.PrintPlan(plan); err != nil {
+		return fmt.Errorf("print plan: %w", err)
+	}
+	util.PrintSummary(plan)
+
+	if dry {
+		util.Infof("dry-run: no changes applied")
+		if detailedExitCode && plan.HasChanges() {
+			// Silenced by Execute; the plan above is the output that matters.
+			cmd.SilenceUsage = true
+			cmd.SilenceErrors = true
+			return ErrPendingChanges
+		}
+		return nil
+	}
+	return apply()
 }
 
 func init() {
