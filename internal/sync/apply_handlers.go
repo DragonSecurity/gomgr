@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/go-github/v91/github"
+	"github.com/google/go-github/v93/github"
 
 	"github.com/DragonSecurity/gomgr/internal/gh"
 	"github.com/DragonSecurity/gomgr/internal/util"
@@ -151,7 +151,7 @@ func applyTeamMemberEnsure(ctx context.Context, c *gh.Client, ch util.Change) er
 	if !ok {
 		return fmt.Errorf("invalid details for team-member:ensure: expected teamMemberChange, got %T", ch.Details)
 	}
-	_, _, err := c.REST.Teams.AddTeamMembershipBySlug(ctx, d.Org, d.Slug, d.User, &github.TeamAddTeamMembershipOptions{Role: d.Role})
+	_, _, err := c.REST.Teams.AddTeamMembershipBySlug(ctx, d.Org, d.Slug, d.User, github.AddTeamMembershipRequest{Role: optionalString(d.Role)})
 	if err != nil {
 		return fmt.Errorf("add %q as %q to %q in org %q: %w", d.User, d.Role, d.Slug, d.Org, err)
 	}
@@ -202,8 +202,8 @@ func applyRepoEnsure(ctx context.Context, c *gh.Client, ch util.Change) error {
 			// already exists race — ignore
 		}
 	} else {
-		repo := &github.Repository{
-			Name:                new(name),
+		repo := github.CreateRepositoryRequest{
+			Name:                name,
 			Private:             new(private),
 			IsTemplate:          new(isTemplate),
 			AllowAutoMerge:      new(true),
@@ -251,7 +251,7 @@ func applyTeamRepoGrant(ctx context.Context, c *gh.Client, ch util.Change) error
 
 	attempts := len(teamRepoGrantRetryDelays) + 1
 	for attempt := 0; attempt < attempts; attempt++ {
-		_, err = c.REST.Teams.AddTeamRepoBySlug(ctx, org, slug, org, repo, &github.TeamAddTeamRepoOptions{Permission: perm})
+		_, err = c.REST.Teams.AddTeamRepoBySlug(ctx, org, slug, org, repo, github.AddTeamRepoRequest{Permission: optionalString(perm)})
 		if err == nil {
 			return nil
 		}
@@ -541,4 +541,14 @@ func normalizePermission(p string) string {
 	default:
 		return p
 	}
+}
+
+// optionalString is nil for "", so a value the configuration left unset is
+// omitted from a go-github request rather than sent as an empty string — what
+// the value-typed option fields before go-github v93 did through omitempty.
+func optionalString(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }

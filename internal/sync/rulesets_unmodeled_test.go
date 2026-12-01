@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/google/go-github/v91/github"
+	"github.com/google/go-github/v93/github"
 )
 
 // The whole point of the modeled set is that it cannot fall behind go-github.
@@ -16,6 +16,7 @@ func TestModeledRuleFieldsCoverGoGitHub(t *testing.T) {
 	known := map[string]bool{
 		// Deliberately not modeled. Listing them here is the record that each
 		// was considered, so a new field really is new.
+		"CodeCoverage":         true, // added in go-github v93; caught by unmodeledRuleTypes
 		"CopilotCodeReview":    true,
 		"MaxFilePathLength":    true,
 		"MaxFileSize":          true,
