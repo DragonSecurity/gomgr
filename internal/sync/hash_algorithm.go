@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"sort"
 
-	"github.com/google/go-github/v91/github"
+	"github.com/google/go-github/v93/github"
 
 	"github.com/DragonSecurity/gomgr/internal/config"
 	"github.com/DragonSecurity/gomgr/internal/gh"
@@ -21,25 +21,25 @@ func effectiveHashAlgorithm(cfg *config.Root, s repoSettings) string {
 	return cfg.App.DefaultHashAlgorithm
 }
 
-// createRepoRequest is go-github's Repository plus hash_algorithm, which the
-// REST API accepts on POST /orgs/{org}/repos but go-github does not model yet
-// (v93 does not either). Embedding keeps every field gomgr already sends
-// marshaling exactly as Repositories.Create would.
+// createRepoRequest is go-github's CreateRepositoryRequest plus
+// hash_algorithm, which the REST API accepts on POST /orgs/{org}/repos but
+// go-github (as of v93) does not model. Embedding keeps every field gomgr
+// already sends marshaling exactly as Repositories.Create would.
 type createRepoRequest struct {
-	*github.Repository
+	github.CreateRepositoryRequest
 	HashAlgorithm string `json:"hash_algorithm,omitempty"`
 }
 
 // createOrgRepo creates org/repo. Without an algorithm it is the ordinary
 // go-github call; with one it builds the same request by hand so the field
 // rides along. Swap this for the typed field once go-github grows one.
-func createOrgRepo(ctx context.Context, c *gh.Client, org string, repo *github.Repository, hash string) error {
+func createOrgRepo(ctx context.Context, c *gh.Client, org string, repo github.CreateRepositoryRequest, hash string) error {
 	if hash == "" {
 		_, _, err := c.REST.Repositories.Create(ctx, org, repo)
 		return err
 	}
 	req, err := c.REST.NewRequest(ctx, http.MethodPost, fmt.Sprintf("orgs/%v/repos", org),
-		createRepoRequest{Repository: repo, HashAlgorithm: hash})
+		createRepoRequest{CreateRepositoryRequest: repo, HashAlgorithm: hash})
 	if err != nil {
 		return err
 	}
