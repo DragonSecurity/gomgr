@@ -41,7 +41,11 @@ The gomgr agent can:
 - **Repository Permissions**
   - Grant team-level repository access (pull/triage/push/maintain/admin)
   - Support custom repository roles (GitHub Enterprise Cloud)
-  - Optionally create repositories if they don't exist
+  - Optionally create repositories if they don't exist, as SHA-1 or SHA-256
+    (`default_hash_algorithm`, overridden per repository by `hash_algorithm`);
+    creation-only, because GitHub cannot convert a repository afterwards
+  - Warn when an existing repository's hash algorithm contradicts its own
+    `hash_algorithm:` entry (never for the default; never fixed, only reported)
   - Inject Renovate configuration into repositories
   - Optionally inject default README into repositories
 
@@ -191,7 +195,7 @@ Defines the target organization, authentication method, and behavioral flags:
 - Organization name
 - GitHub App credentials or PAT
 - Warning flags for dry-run mode (unmanaged teams, members without teams, unmanaged repos, unmanaged custom roles, unmanaged owners, excess collaborators)
-- Optional enforcement features (remove members, delete teams, delete unmanaged repos, delete custom roles, create repos, demote unconfigured owners, revoke excess collaborators, skip archived repos)
+- Optional enforcement features (remove members, delete teams, delete unmanaged repos, delete custom roles, create repos, default hash algorithm for created repos, demote unconfigured owners, revoke excess collaborators, skip archived repos)
 - Renovate configuration injection
 - Default README injection (optional)
 

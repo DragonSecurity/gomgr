@@ -261,6 +261,10 @@ func (p *repoPlanner) planRepoCreation(repo, key string, settings repoSettings) 
 	}
 	if settings.from != "" {
 		details["from"] = settings.from
+	} else if hash := effectiveHashAlgorithm(p.cfg, settings); hash != "" {
+		// Only the plain create can carry it: the template endpoint takes no
+		// algorithm, and config validation refuses an explicit one with from:.
+		details["hash_algorithm"] = hash
 	}
 	if settings.template {
 		details["template"] = true
@@ -468,6 +472,8 @@ func (p *repoPlanner) planRepoLevelSettings() ([]util.Change, error) {
 		return nil, err
 	}
 	visibility, visWarnings := planRepoVisibility(p.cfg, p.settings, p.repos)
+	p.st.RepoWarnings = append(p.st.RepoWarnings,
+		warnHashAlgorithmMismatch(p.ctx, newHashAlgorithmFetcher(p.c), p.org, p.settings, p.repos)...)
 	archive := planRepoArchive(p.org, p.settings, p.repos)
 	p.st.RepoWarnings = append(p.st.RepoWarnings, warnings...)
 	p.st.RepoWarnings = append(p.st.RepoWarnings, visWarnings...)
