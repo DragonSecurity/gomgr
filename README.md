@@ -1488,16 +1488,20 @@ create custom roles → create teams → set memberships → ensure repos → ma
 
 ## CI: Releases
 
-This repo includes `.github/workflows/release.yml`:
+This repo includes `.github/workflows/release.yaml`:
 
 - Trigger on tag push (`v*.*.*`) or manual.
 - Builds for linux/darwin/windows × amd64/arm64.
 - Stamps `gomgr version` via `-ldflags`.
 - Uploads packaged artifacts and `checksums.txt`.
 
-**Tag to release:**
+**Tag to release** — after the change has merged to `main` through a pull
+request, and on the merge commit itself. Merges are squashed, which rewrites
+the SHA, so a tag cut on a branch points at a commit that never lands on
+`main` while the workflow happily publishes from it:
 ```bash
-git tag v0.1.0
+git checkout main && git pull --ff-only
+git tag -a v0.1.0 -m "v0.1.0"
 git push origin v0.1.0
 ```
 
@@ -1517,20 +1521,19 @@ on:
 
 jobs:
   sync:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     strategy:
       fail-fast: false
       matrix:
         config:
-          - { folder: "dragonsecurity/dragonsecurity", gom_version: "v0.6.0" }
-          - { folder: "dragonsecurity/dragondevcc",   gom_version: "v0.6.0" }
-          - { folder: "dragonsecurity/kamuses",       gom_version: "v0.6.0" }
+          - { folder: "dragonsecurity/dragonsecurity", gom_version: "v0.9.0" }
+          - { folder: "dragonsecurity/dragondevcc",   gom_version: "v0.9.0" }
+          - { folder: "dragonsecurity/kamuses",       gom_version: "v0.9.0" }
     continue-on-error: true  # allow other matrix jobs to finish if one fails
 
     steps:
-      - uses: actions/checkout@v4
-      - name: Install gh
-        uses: cli/gh-action@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      # gh is preinstalled on GitHub-hosted runners.
       - name: Download gomgr
         env: { GH_TOKEN: ${{ github.token }} }
         run: |
@@ -1648,7 +1651,7 @@ and deliberately deferred. The blocker is the scope, not the work:
 
 - **Listing an enterprise's organizations is GraphQL-only.** `GET
   /enterprises/{slug}`, `/organizations` and `/orgs` all 404, and none of
-  go-github's 168 `EnterpriseService` methods list them.
+  go-github's `EnterpriseService` methods (175 as of v93) list them.
 - **The read/write scope boundary is in the wrong place.** The org list needs
   only `read:enterprise`, but useful reads past it do not — `GET
   /enterprises/{slug}/apps/installable_organizations` is a pure read and still
