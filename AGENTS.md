@@ -151,9 +151,11 @@ The project includes a GitHub Actions workflow (`.github/workflows/release.yaml`
 - **Artifacts**: Creates packaged binaries with version stamping
 - **Distribution**: Uploads release artifacts and checksums to GitHub Releases
 
-**Usage:**
+**Usage** — tag the squash-merge commit on `main`, never a branch, and only
+after the pull request has merged:
 ```bash
-git tag v0.1.0
+git checkout main && git pull --ff-only
+git tag -a v0.1.0 -m "v0.1.0"
 git push origin v0.1.0
 ```
 
@@ -177,13 +179,13 @@ on:
   workflow_dispatch:
 jobs:
   sync:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     strategy:
       fail-fast: false
       matrix:
         config:
-          - { folder: "org1", gom_version: "v0.12.2" }
-          - { folder: "org2", gom_version: "v0.10.2" }
+          - { folder: "org1", gom_version: "v0.9.0" }
+          - { folder: "org2", gom_version: "v0.9.0" }
 ```
 
 ## Agent Configuration
