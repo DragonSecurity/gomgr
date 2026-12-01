@@ -1,0 +1,9 @@
+# GitHub-hosted runner labels actionlint does not know yet. actionlint ships
+# its list of hosted labels in its binary, so a newly released image fails
+# the Workflows check as an "unknown label" until a release learns it.
+#
+# These are GitHub-hosted, not self-hosted: this is the only place actionlint
+# accepts extra labels. Remove an entry once the pinned actionlint knows it.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04 # not in actionlint <= 1.7.12
