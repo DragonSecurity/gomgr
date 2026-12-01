@@ -1452,7 +1452,10 @@ Use a classic PAT with scopes:
 ## CLI
 
 - `gomgr sync -c <config> [--dry] [--debug]`  
-  Plans and applies org state. With `--dry`, shows a JSON plan followed by a human-readable summary of proposed changes without applying them.
+  Plans and applies org state. Every run prints the plan (one line per change)
+  and a summary with the plan's warnings before doing anything; with `--dry`,
+  it stops there without applying. The warnings enabled under `dry_warnings`
+  therefore also appear on a run without `--dry`.
 
 - `gomgr import teams -c <config> [--write]`  
   Adopts teams that exist on GitHub but are not in your YAML, writing one
