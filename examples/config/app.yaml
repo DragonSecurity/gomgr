@@ -19,7 +19,11 @@ delete_unmanaged_custom_roles: false # delete custom roles not defined in org.ya
 delete_unmanaged_rulesets: false    # delete rulesets not defined in YAML (removes guard rails!)
 create_repo: true                   # create repos if missing when referenced by teams
 ignore_archived: false              # skip archived repos when granting team access
-
+# Git object format for repositories gomgr creates: sha1 or sha256 (preview).
+# Creation-only — GitHub cannot convert a repository afterwards — and not
+# applied to repositories created from a template. A repository entry's own
+# hash_algorithm wins over this.
+default_hash_algorithm: sha256
 # Drop an org owner that org.yaml does not list back to plain member. Inert
 # unless org.yaml names at least one owner: an empty list means "gomgr does not
 # manage owners here", never "this org should have none". The account this run

@@ -193,6 +193,9 @@ func (r *Root) Validate() error {
 			if err := validateRepoFiles(where, val); err != nil {
 				return err
 			}
+			if err := validateRepoHashAlgorithm(where, val); err != nil {
+				return err
+			}
 		}
 		for _, u := range t.Maintainers {
 			if err := validateUsername(u); err != nil {
@@ -229,6 +232,10 @@ func (r *Root) Validate() error {
 	}
 	if err := r.Org.RepoDefaults.Validate("org.yaml repo_defaults"); err != nil {
 		return err
+	}
+	if !ValidHashAlgorithm(r.App.DefaultHashAlgorithm) {
+		return fmt.Errorf("app.yaml: invalid default_hash_algorithm %q (must be %s or %s)",
+			r.App.DefaultHashAlgorithm, HashSHA1, HashSHA256)
 	}
 	if err := r.App.FileChanges.Validate(); err != nil {
 		return err
@@ -274,6 +281,9 @@ func (r *Root) validateRepoDefinitions() error {
 			return err
 		}
 		if err := validateRepoFiles(where, val); err != nil {
+			return err
+		}
+		if err := validateRepoHashAlgorithm(where, val); err != nil {
 			return err
 		}
 	}

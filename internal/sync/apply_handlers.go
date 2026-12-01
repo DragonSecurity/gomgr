@@ -214,7 +214,7 @@ func applyRepoEnsure(ctx context.Context, c *gh.Client, ch util.Change) error {
 		if visibility != "" {
 			repo.Visibility = new(visibility)
 		}
-		_, _, err := c.REST.Repositories.Create(ctx, org, repo)
+		err := createOrgRepo(ctx, c, org, repo, detailString(d, "hash_algorithm"))
 		if err != nil {
 			if !isRepoAlreadyExists(err) {
 				return fmt.Errorf("create repo %s/%s: %w", org, name, err)

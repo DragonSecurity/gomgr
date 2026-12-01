@@ -28,6 +28,18 @@ type AppConfig struct {
 	DeleteStaleCodeowners      bool `yaml:"delete_stale_codeowners"`
 	CreateRepo                 bool `yaml:"create_repo"`
 
+	// DefaultHashAlgorithm is the Git object format a repository gets when
+	// gomgr creates it: "sha1" or "sha256". Empty leaves the choice to GitHub,
+	// which today means SHA-1. A repository entry's own hash_algorithm wins.
+	//
+	// It only ever acts at creation. GitHub fixes the algorithm when the
+	// repository is created and offers no way to convert one, so this never
+	// touches, warns about or audits an existing repository: an organization
+	// full of SHA-1 repositories adopting a SHA-256 default is the normal case,
+	// not drift. Nor does it reach a repository created from a template
+	// (`from:`), because GitHub's generate endpoint takes no algorithm.
+	DefaultHashAlgorithm string `yaml:"default_hash_algorithm,omitempty"`
+
 	// DemoteUnconfiguredOwners drops an organization owner that org.yaml does
 	// not list back to plain member. Off by default, and inert unless
 	// org.owners names at least one login: an empty list means "gomgr does not
@@ -173,6 +185,12 @@ type RepoConfig struct {
 	Rulesets   []RulesetConfig    `yaml:"rulesets,omitempty"`
 	Settings   RepoSettingsConfig `yaml:"settings,omitempty"`
 	Visibility string             `yaml:"visibility,omitempty"` // public|private|internal
+
+	// HashAlgorithm overrides app.default_hash_algorithm for this repository.
+	// Like the default it acts only at creation, but unlike the default it is a
+	// statement about this repository, so an existing one that does not match
+	// is reported — never changed, because GitHub cannot change it.
+	HashAlgorithm string `yaml:"hash_algorithm,omitempty"` // sha1|sha256
 
 	// Files are this repository's own templated files. An entry here replaces
 	// the app.files entry with the same path for this repository alone, so an

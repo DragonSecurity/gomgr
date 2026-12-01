@@ -139,6 +139,10 @@ type repoSettings struct {
 	template   bool
 	from       string
 	visibility string // "", "public", "private", or "internal"
+	// hashAlgorithm is what this entry states, "" when it states nothing. The
+	// app-wide default is applied at creation, not folded in here, so an
+	// explicit value can still be told apart from an inherited one.
+	hashAlgorithm string
 	// archived is nil when the configuration says nothing. Absent and false are
 	// different instructions: only an explicit false un-archives.
 	archived   *bool
@@ -253,6 +257,12 @@ func parseRepoConfig(val any) (repoSettings, error) {
 		} else if _, has := m["visibility"]; has {
 			return settings, fmt.Errorf("visibility must be a string, got %T", m["visibility"])
 		}
+
+		hash, err := config.ParseRepoHashAlgorithm(m)
+		if err != nil {
+			return settings, err
+		}
+		settings.hashAlgorithm = hash
 
 		if raw, has := m["settings"]; has {
 			parsed, err := config.ParseRepoSettings(raw)
@@ -746,7 +756,7 @@ func collectRepoSettings(cfg *config.Root, _ string) (allSettings map[string]rep
 // repository beyond which permission its team should hold.
 func statesRepoDefinition(s repoSettings) bool {
 	return len(s.topics) > 0 || s.pinned || s.template || s.from != "" ||
-		s.visibility != "" || len(s.codeowners) > 0 || len(s.rulesets) > 0 ||
+		s.visibility != "" || s.hashAlgorithm != "" || len(s.codeowners) > 0 || len(s.rulesets) > 0 ||
 		s.archived != nil || !s.settings.IsEmpty()
 }
 
@@ -787,6 +797,12 @@ func mergeRepoDefinition(into, from repoSettings, repo, prevTeam, team string) (
 			return out, conflict("visibility", out.visibility, from.visibility)
 		}
 		out.visibility = from.visibility
+	}
+	if from.hashAlgorithm != "" {
+		if out.hashAlgorithm != "" && out.hashAlgorithm != from.hashAlgorithm {
+			return out, conflict("hash_algorithm", out.hashAlgorithm, from.hashAlgorithm)
+		}
+		out.hashAlgorithm = from.hashAlgorithm
 	}
 	if from.archived != nil {
 		if out.archived != nil && *out.archived != *from.archived {

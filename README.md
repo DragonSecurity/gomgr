@@ -22,7 +22,7 @@ A fast, idempotent **GitHub Organization Manager** written in Go. Define your or
 - ✅ **Custom repository roles**: fully managed - define in YAML, gomgr creates/updates them (GitHub Enterprise Cloud)
 - ✅ **Repository topics**: add topics/labels to repositories for organization
 - ✅ **Repository pinning**: pin important repositories to organization profile (⚠️ *GitHub API limitation: not currently supported for organizations - configuration accepted but manual pinning required via web UI*)
-- ✅ **Optional**: create repos that don’t exist (`create_repo: true`)
+- ✅ **Optional**: create repos that don’t exist (`create_repo: true`), as SHA-1 or SHA-256 (`default_hash_algorithm`, per-repo `hash_algorithm`)
 - ✅ **Optional**: inject `.github/renovate.json` into repos
 - ✅ Warnings & cleanups: unmanaged teams, members without team, unmanaged repos, unmanaged custom roles, unmanaged rulesets
 - ✅ **Optional** hard cleanups: delete unmanaged teams, remove members without team, delete unmanaged repos, delete unmanaged custom roles, delete unmanaged rulesets
@@ -161,6 +161,7 @@ delete_unmanaged_repos: false       # delete repos not defined in any team (DEST
 delete_unmanaged_custom_roles: false # delete custom roles not in org.yaml (DESTRUCTIVE!)
 delete_unmanaged_rulesets: false    # delete rulesets not in YAML (removes guard rails!)
 create_repo: true                   # create repos if missing when referenced by teams
+default_hash_algorithm: sha256      # Git object format for repos gomgr creates (sha1|sha256; preview)
 ignore_archived: false              # skip archived repos when granting team access
 
 # Drop an org owner that org.yaml does not list back to plain member.
@@ -445,6 +446,44 @@ repositories:
   private-notes:
     permission: admin       # visibility omitted → private (backwards-compatible)
 ```
+
+### Hash algorithm (SHA-1 or SHA-256)
+
+GitHub can create a repository whose Git objects are named by SHA-256 instead
+of SHA-1. It is a **preview** feature, and the choice is **permanent**: GitHub
+fixes it at creation and offers no way to convert a repository afterwards.
+
+```yaml
+# app.yaml — the algorithm for every repository gomgr creates
+default_hash_algorithm: sha256
+
+# repos.yaml (or an advanced entry in teams/*.yaml) — one repository's own
+repos:
+  legacy-tooling:
+    hash_algorithm: sha1    # wins over the default
+```
+
+What each one does:
+
+- **`default_hash_algorithm`** applies only when gomgr creates a repository
+  (`create_repo: true`). It never looks at a repository that already exists:
+  an organization full of SHA-1 repositories adopting a SHA-256 default is the
+  normal case, not drift. Omit it and GitHub chooses, which today is SHA-1.
+- **`hash_algorithm`** on a repository entry is used at creation in place of
+  the default. Because it is a statement about that one repository, an
+  existing repository that does not match is **warned about on every run**.
+  gomgr cannot fix it; the only remedy is a new repository, and that is yours
+  to make. Only repositories carrying the key cost an API call for this check.
+- **Templates are out of reach.** GitHub's create-from-template endpoint takes
+  no algorithm, so a repository with `from:` ignores the default, and
+  `hash_algorithm` together with `from:` is refused at load time.
+- **This is not enforcement.** GitHub has no organization policy or ruleset
+  rule for the algorithm, so nothing stops someone creating a SHA-1 repository
+  in the web UI. gomgr governs the repositories it creates.
+
+SHA-256 repositories need Git 2.30 or later on every client, and every tool
+that touches the repository has to support them. Try one on a throwaway
+repository, including your CI and Renovate, before making it the default.
 
 ### Repository settings (`settings:`)
 

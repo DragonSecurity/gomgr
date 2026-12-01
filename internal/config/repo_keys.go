@@ -19,6 +19,8 @@ var knownRepoKeys = map[string]bool{
 	"settings":   true,
 	"files":      true,
 	"archived":   true,
+
+	"hash_algorithm": true,
 }
 
 // RejectUnknownRepoKeys refuses a key gomgr does not understand.
