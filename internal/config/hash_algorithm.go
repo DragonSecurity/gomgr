@@ -19,7 +19,7 @@ func ValidHashAlgorithm(s string) bool {
 // It is refused alongside `from:`. A repository created from a template goes
 // through GitHub's generate endpoint, which takes no algorithm, so the two
 // together describe a repository gomgr has no way to create — and the key
-// would otherwise sit there looking as if it had been honoured.
+// would otherwise sit there looking as if it had been honored.
 func ParseRepoHashAlgorithm(m map[string]any) (string, error) {
 	raw, has := m["hash_algorithm"]
 	if !has {

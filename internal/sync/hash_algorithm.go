@@ -24,7 +24,7 @@ func effectiveHashAlgorithm(cfg *config.Root, s repoSettings) string {
 // createRepoRequest is go-github's Repository plus hash_algorithm, which the
 // REST API accepts on POST /orgs/{org}/repos but go-github does not model yet
 // (v93 does not either). Embedding keeps every field gomgr already sends
-// marshalling exactly as Repositories.Create would.
+// marshaling exactly as Repositories.Create would.
 type createRepoRequest struct {
 	*github.Repository
 	HashAlgorithm string `json:"hash_algorithm,omitempty"`
