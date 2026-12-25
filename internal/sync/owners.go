@@ -6,17 +6,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/google/go-github/v93/github"
-
 	"github.com/DragonSecurity/gomgr/internal/config"
-	"github.com/DragonSecurity/gomgr/internal/gh"
+	"github.com/DragonSecurity/gomgr/internal/provider"
 	"github.com/DragonSecurity/gomgr/internal/util"
-)
-
-// The two roles an organization membership can carry.
-const (
-	orgRoleAdmin  = "admin"
-	orgRoleMember = "member"
 )
 
 // planOrgOwners reconciles org.yaml's `owners:` against the organization's
@@ -30,7 +22,7 @@ const (
 // Promotion is unconditional, because adding an owner cannot lock anyone out.
 // Demotion is not: it needs DemoteUnconfiguredOwners, and it never touches the
 // authenticated user, for the same reason.
-func planOrgOwners(ctx context.Context, c *gh.Client, cfg *config.Root, st *State) ([]util.Change, []string, error) {
+func planOrgOwners(ctx context.Context, c provider.Provider, cfg *config.Root, st *State) ([]util.Change, []string, error) {
 	if len(cfg.Org.Owners) == 0 {
 		return nil, nil, nil
 	}
@@ -91,7 +83,7 @@ func planOrgOwners(ctx context.Context, c *gh.Client, cfg *config.Root, st *Stat
 	// Only looked up when a demotion is actually on the table, and only useful
 	// under PAT auth — an installation token authenticates an app, which cannot
 	// be an owner and so cannot demote itself.
-	self := authenticatedLogin(ctx, c)
+	self := strings.ToLower(c.AuthenticatedLogin(ctx))
 	for _, login := range extra {
 		if self != "" && login == self {
 			warnings = append(warnings, fmt.Sprintf(
@@ -112,38 +104,16 @@ func planOrgOwners(ctx context.Context, c *gh.Client, cfg *config.Root, st *Stat
 }
 
 // fetchOrgOwners returns the organization's current admins, lowercased.
-func fetchOrgOwners(ctx context.Context, c *gh.Client, org string) (map[string]bool, error) {
-	opt := &github.ListMembersOptions{
-		Role:        orgRoleAdmin,
-		ListOptions: github.ListOptions{PerPage: defaultPerPage},
-	}
-	owners := map[string]bool{}
-	if err := paginate(func(opts *github.ListOptions) (*github.Response, error) {
-		opt.ListOptions = *opts
-		users, resp, err := c.REST.Organizations.ListMembers(ctx, org, opt)
-		if err != nil {
-			return nil, err
-		}
-		for _, u := range users {
-			owners[strings.ToLower(u.GetLogin())] = true
-		}
-		return resp, nil
-	}); err != nil {
+func fetchOrgOwners(ctx context.Context, c provider.Provider, org string) (map[string]bool, error) {
+	users, err := c.ListOrgMembers(ctx, org, provider.OrgRoleAdmin)
+	if err != nil {
 		return nil, fmt.Errorf("list owners of org %q: %w", org, err)
 	}
-	return owners, nil
-}
-
-// authenticatedLogin returns the login this run is acting as, lowercased, or ""
-// when there is not one. A GitHub App installation has no user behind it, and
-// the endpoint answers with an error rather than a login — which is the answer,
-// not a failure, so it is not reported as one.
-func authenticatedLogin(ctx context.Context, c *gh.Client) string {
-	user, _, err := c.REST.Users.Get(ctx, "")
-	if err != nil {
-		return ""
+	owners := map[string]bool{}
+	for _, u := range users {
+		owners[strings.ToLower(u)] = true
 	}
-	return strings.ToLower(user.GetLogin())
+	return owners, nil
 }
 
 // sortedSet returns a set's members in a stable order.

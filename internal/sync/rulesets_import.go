@@ -12,7 +12,7 @@ import (
 	"github.com/google/go-github/v93/github"
 
 	"github.com/DragonSecurity/gomgr/internal/config"
-	"github.com/DragonSecurity/gomgr/internal/gh"
+	"github.com/DragonSecurity/gomgr/internal/provider"
 )
 
 // ImportedRuleset is a ruleset that exists on GitHub, rendered back into the
@@ -88,10 +88,14 @@ func (r *ImportResult) Total() int {
 // Unlike planning, this scans every repository rather than only the managed
 // ones: a ruleset on a repository nobody has adopted yet is exactly the kind of
 // thing this command exists to surface.
-func ImportRulesets(ctx context.Context, c *gh.Client, cfg *config.Root, opts ImportOptions) (*ImportResult, error) {
+func ImportRulesets(ctx context.Context, p provider.Provider, cfg *config.Root, opts ImportOptions) (*ImportResult, error) {
 	org := cfg.App.Org
 	result := &ImportResult{Repos: map[string][]ImportedRuleset{}}
 
+	c, err := requireGitHub(p, featureRulesets)
+	if err != nil {
+		return nil, err
+	}
 	lookup, err := newImportLookup(ctx, c, cfg)
 	if err != nil {
 		return nil, err
@@ -274,7 +278,7 @@ type importLookup struct {
 	appID        int64
 }
 
-func newImportLookup(ctx context.Context, c *gh.Client, cfg *config.Root) (*importLookup, error) {
+func newImportLookup(ctx context.Context, c provider.Provider, cfg *config.Root) (*importLookup, error) {
 	l := &importLookup{
 		teamSlugByID: map[int64]string{},
 		repoNameByID: map[int64]string{},
@@ -282,37 +286,22 @@ func newImportLookup(ctx context.Context, c *gh.Client, cfg *config.Root) (*impo
 	}
 	org := cfg.App.Org
 
-	if err := paginate(func(opts *github.ListOptions) (*github.Response, error) {
-		teams, resp, err := c.REST.Teams.ListTeams(ctx, org, opts)
-		if err != nil {
-			return nil, err
-		}
-		for _, t := range teams {
-			l.teamSlugByID[t.GetID()] = t.GetSlug()
-		}
-		return resp, nil
-	}); err != nil {
+	teams, err := c.ListTeams(ctx, org)
+	if err != nil {
 		return nil, fmt.Errorf("list teams: %w", err)
 	}
-
-	repoOpt := &github.RepositoryListByOrgOptions{
-		ListOptions: github.ListOptions{PerPage: defaultPerPage},
-		Type:        "all",
+	for _, t := range teams {
+		l.teamSlugByID[t.ID] = t.Slug
 	}
-	if err := paginate(func(opts *github.ListOptions) (*github.Response, error) {
-		repoOpt.ListOptions = *opts
-		repos, resp, err := c.REST.Repositories.ListByOrg(ctx, org, repoOpt)
-		if err != nil {
-			return nil, err
-		}
-		for _, r := range repos {
-			name := strings.ToLower(r.GetName())
-			l.repoNameByID[r.GetID()] = name
-			l.repoNames = append(l.repoNames, name)
-		}
-		return resp, nil
-	}); err != nil {
+
+	repos, err := c.ListRepos(ctx, org)
+	if err != nil {
 		return nil, fmt.Errorf("list repos: %w", err)
+	}
+	for _, r := range repos {
+		name := strings.ToLower(r.Name)
+		l.repoNameByID[r.ID] = name
+		l.repoNames = append(l.repoNames, name)
 	}
 	sort.Strings(l.repoNames)
 

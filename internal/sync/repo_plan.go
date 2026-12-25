@@ -5,10 +5,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/google/go-github/v93/github"
-
 	"github.com/DragonSecurity/gomgr/internal/config"
-	"github.com/DragonSecurity/gomgr/internal/gh"
+	"github.com/DragonSecurity/gomgr/internal/provider"
 	"github.com/DragonSecurity/gomgr/internal/util"
 )
 
@@ -22,7 +20,7 @@ import (
 // writes as well.
 type repoPlanner struct {
 	ctx context.Context
-	c   *gh.Client
+	c   provider.Provider
 	cfg *config.Root
 	st  *State
 	org string
@@ -34,7 +32,7 @@ type repoPlanner struct {
 	// read right now" — which is what deciding to probe a file depends on.
 	preexisting map[string]bool
 	// repos are the repositories GitHub reported, by lowercase name.
-	repos map[string]*github.Repository
+	repos map[string]*provider.Repo
 
 	settings     map[string]repoSettings
 	managedRepos map[string]bool
@@ -59,12 +57,12 @@ type repoPlanner struct {
 	repoNames map[string]string
 }
 
-func newRepoPlanner(ctx context.Context, c *gh.Client, cfg *config.Root, st *State) (*repoPlanner, error) {
+func newRepoPlanner(ctx context.Context, c provider.Provider, cfg *config.Root, st *State) (*repoPlanner, error) {
 	p := &repoPlanner{
 		ctx: ctx, c: c, cfg: cfg, st: st, org: st.Org,
 		exists:        map[string]bool{},
 		preexisting:   map[string]bool{},
-		repos:         map[string]*github.Repository{},
+		repos:         map[string]*provider.Repo{},
 		userFilePaths: map[string]bool{},
 		emittedFiles:  map[string]bool{},
 		topics:        map[string][]string{},
@@ -76,7 +74,7 @@ func newRepoPlanner(ctx context.Context, c *gh.Client, cfg *config.Root, st *Sta
 	}
 
 	for _, r := range st.ActualRepos {
-		name := strings.ToLower(r.GetName())
+		name := strings.ToLower(r.Name)
 		p.exists[name] = true
 		p.preexisting[name] = true
 		p.repos[name] = r
@@ -128,13 +126,13 @@ func newRepoPlanner(ctx context.Context, c *gh.Client, cfg *config.Root, st *Sta
 // repository this run is about to create is not.
 func (p *repoPlanner) archived(key string) bool {
 	r, ok := p.repos[key]
-	return ok && r.GetArchived()
+	return ok && r.Archived
 }
 
 // planRepoPerms plans everything that follows from a team naming a repository:
 // the repository itself, the grant, its topics, pins, templates, codeowners,
 // files, settings and visibility.
-func planRepoPerms(ctx context.Context, c *gh.Client, cfg *config.Root, st *State) ([]util.Change, error) {
+func planRepoPerms(ctx context.Context, c provider.Provider, cfg *config.Root, st *State) ([]util.Change, error) {
 	p, err := newRepoPlanner(ctx, c, cfg, st)
 	if err != nil {
 		return nil, err
@@ -385,7 +383,8 @@ func (p *repoPlanner) planAccumulated() []util.Change {
 		}
 	}
 	for _, repo := range sortedKeys(p.templates) {
-		if p.templates[repo] && !p.repos[repo].GetIsTemplate() {
+		current := p.repos[repo]
+		if p.templates[repo] && (current == nil || !current.Template) {
 			out = append(out, util.Change{
 				Scope: scopeRepoTemplate, Target: repo, Action: util.ActionEnsure,
 				Details: map[string]any{"org": p.org, "repo": repo, "template": true},
@@ -455,7 +454,7 @@ func (p *repoPlanner) dropSatisfiedGrants(in []util.Change) ([]util.Change, erro
 			slug, _ := d["slug"].(string)
 			repo, _ := d["repo"].(string)
 			perm, _ := d["permission"].(string)
-			if current[slug+"/"+strings.ToLower(repo)] == normalizePermission(perm) {
+			if current[slug+"/"+strings.ToLower(repo)] == provider.NormalizePermission(perm) {
 				continue
 			}
 		}
@@ -473,7 +472,7 @@ func (p *repoPlanner) planRepoLevelSettings() ([]util.Change, error) {
 	}
 	visibility, visWarnings := planRepoVisibility(p.cfg, p.settings, p.repos)
 	p.st.RepoWarnings = append(p.st.RepoWarnings,
-		warnHashAlgorithmMismatch(p.ctx, newHashAlgorithmFetcher(p.c), p.org, p.settings, p.repos)...)
+		warnHashAlgorithmMismatch(p.ctx, p.c.RepoHashAlgorithm, p.org, p.settings, p.repos)...)
 	archive := planRepoArchive(p.org, p.settings, p.repos)
 	p.st.RepoWarnings = append(p.st.RepoWarnings, warnings...)
 	p.st.RepoWarnings = append(p.st.RepoWarnings, visWarnings...)

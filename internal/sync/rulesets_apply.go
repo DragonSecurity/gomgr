@@ -6,7 +6,7 @@ import (
 
 	"github.com/google/go-github/v93/github"
 
-	"github.com/DragonSecurity/gomgr/internal/gh"
+	"github.com/DragonSecurity/gomgr/internal/provider"
 	"github.com/DragonSecurity/gomgr/internal/util"
 )
 
@@ -18,8 +18,12 @@ func rulesetDetails(ch util.Change) (rulesetChange, error) {
 	return d, nil
 }
 
-func applyOrgRulesetUpsert(ctx context.Context, c *gh.Client, ch util.Change) error {
+func applyOrgRulesetUpsert(ctx context.Context, p provider.Provider, ch util.Change) error {
 	d, err := rulesetDetails(ch)
+	if err != nil {
+		return err
+	}
+	c, err := requireGitHub(p, featureRulesets)
 	if err != nil {
 		return err
 	}
@@ -69,8 +73,12 @@ func verifyRulesetApplied(got, want *github.RepositoryRuleset, name, where strin
 	return nil
 }
 
-func applyOrgRulesetDelete(ctx context.Context, c *gh.Client, ch util.Change) error {
+func applyOrgRulesetDelete(ctx context.Context, p provider.Provider, ch util.Change) error {
 	d, err := rulesetDetails(ch)
+	if err != nil {
+		return err
+	}
+	c, err := requireGitHub(p, featureRulesets)
 	if err != nil {
 		return err
 	}
@@ -80,8 +88,12 @@ func applyOrgRulesetDelete(ctx context.Context, c *gh.Client, ch util.Change) er
 	return nil
 }
 
-func applyRepoRulesetUpsert(ctx context.Context, c *gh.Client, ch util.Change) error {
+func applyRepoRulesetUpsert(ctx context.Context, p provider.Provider, ch util.Change) error {
 	d, err := rulesetDetails(ch)
+	if err != nil {
+		return err
+	}
+	c, err := requireGitHub(p, featureRulesets)
 	if err != nil {
 		return err
 	}
@@ -104,8 +116,12 @@ func applyRepoRulesetUpsert(ctx context.Context, c *gh.Client, ch util.Change) e
 	return verifyRulesetApplied(updated, rs, d.Name, where)
 }
 
-func applyRepoRulesetDelete(ctx context.Context, c *gh.Client, ch util.Change) error {
+func applyRepoRulesetDelete(ctx context.Context, p provider.Provider, ch util.Change) error {
 	d, err := rulesetDetails(ch)
+	if err != nil {
+		return err
+	}
+	c, err := requireGitHub(p, featureRulesets)
 	if err != nil {
 		return err
 	}

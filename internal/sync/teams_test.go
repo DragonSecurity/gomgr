@@ -8,9 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/google/go-github/v93/github"
-
 	"github.com/DragonSecurity/gomgr/internal/config"
+	"github.com/DragonSecurity/gomgr/internal/provider"
 	"github.com/DragonSecurity/gomgr/internal/util"
 )
 
@@ -490,97 +489,6 @@ func TestValidateTopic(t *testing.T) {
 	}
 }
 
-func TestNormalizePermission(t *testing.T) {
-	tests := []struct {
-		name  string
-		input string
-		want  string
-	}{
-		// Standard permissions
-		{
-			name:  "pull permission",
-			input: "pull",
-			want:  "pull",
-		},
-		{
-			name:  "read permission (normalized to pull)",
-			input: "read",
-			want:  "pull",
-		},
-		{
-			name:  "triage permission",
-			input: "triage",
-			want:  "triage",
-		},
-		{
-			name:  "push permission",
-			input: "push",
-			want:  "push",
-		},
-		{
-			name:  "write permission (normalized to push)",
-			input: "write",
-			want:  "push",
-		},
-		{
-			name:  "maintain permission",
-			input: "maintain",
-			want:  "maintain",
-		},
-		{
-			name:  "admin permission",
-			input: "admin",
-			want:  "admin",
-		},
-		// Case insensitive
-		{
-			name:  "uppercase PUSH",
-			input: "PUSH",
-			want:  "push",
-		},
-		{
-			name:  "mixed case Admin",
-			input: "Admin",
-			want:  "admin",
-		},
-		// Custom repository roles (GitHub Enterprise Cloud)
-		{
-			name:  "custom role: actions-manager",
-			input: "actions-manager",
-			want:  "actions-manager",
-		},
-		{
-			name:  "custom role: release-manager",
-			input: "release-manager",
-			want:  "release-manager",
-		},
-		{
-			name:  "custom role: runner-admin",
-			input: "runner-admin",
-			want:  "runner-admin",
-		},
-		{
-			name:  "custom role: security-scanner",
-			input: "security-scanner",
-			want:  "security-scanner",
-		},
-		{
-			name:  "custom role with mixed case (preserved)",
-			input: "Custom-Role-Name",
-			want:  "Custom-Role-Name",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := normalizePermission(tt.input)
-			if got != tt.want {
-				t.Errorf("normalizePermission(%q) = %q, want %q", tt.input, got, tt.want)
-			}
-		})
-	}
-}
-
 func TestParseRepoConfigWithCustomRoles(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -634,112 +542,6 @@ func TestParseRepoConfigWithCustomRoles(t *testing.T) {
 	}
 }
 
-func TestContainsErrorMessage(t *testing.T) {
-	tests := []struct {
-		name        string
-		errResp     *github.ErrorResponse
-		searchTerms []string
-		want        bool
-	}{
-		{
-			name: "message in main Message field",
-			errResp: &github.ErrorResponse{
-				Message: `"sha" wasn't supplied`,
-			},
-			searchTerms: []string{"sha", "wasn't supplied"},
-			want:        true,
-		},
-		{
-			name: "message in main Message field without quotes",
-			errResp: &github.ErrorResponse{
-				Message: `sha wasn't supplied`,
-			},
-			searchTerms: []string{"sha", "wasn't supplied"},
-			want:        true,
-		},
-		{
-			name: "message in Errors array",
-			errResp: &github.ErrorResponse{
-				Message: "",
-				Errors: []github.Error{
-					{Message: `"sha" wasn't supplied`},
-				},
-			},
-			searchTerms: []string{"sha", "wasn't supplied"},
-			want:        true,
-		},
-		{
-			name: "message in Errors array among multiple errors",
-			errResp: &github.ErrorResponse{
-				Message: "",
-				Errors: []github.Error{
-					{Message: "some other error"},
-					{Message: `"sha" wasn't supplied`},
-					{Message: "yet another error"},
-				},
-			},
-			searchTerms: []string{"sha", "wasn't supplied"},
-			want:        true,
-		},
-		{
-			name: "reference already exists in main Message",
-			errResp: &github.ErrorResponse{
-				Message: "reference already exists",
-			},
-			searchTerms: []string{"reference already exists"},
-			want:        true,
-		},
-		{
-			name: "reference already exists in Errors array",
-			errResp: &github.ErrorResponse{
-				Message: "",
-				Errors: []github.Error{
-					{Message: "reference already exists"},
-				},
-			},
-			searchTerms: []string{"reference already exists"},
-			want:        true,
-		},
-		{
-			name: "partial match should fail",
-			errResp: &github.ErrorResponse{
-				Message: "sha is required",
-			},
-			searchTerms: []string{"sha", "wasn't supplied"},
-			want:        false,
-		},
-		{
-			name: "no match in Message or Errors",
-			errResp: &github.ErrorResponse{
-				Message: "some other error",
-				Errors: []github.Error{
-					{Message: "different error"},
-				},
-			},
-			searchTerms: []string{"sha", "wasn't supplied"},
-			want:        false,
-		},
-		{
-			name: "empty ErrorResponse",
-			errResp: &github.ErrorResponse{
-				Message: "",
-				Errors:  nil,
-			},
-			searchTerms: []string{"sha", "wasn't supplied"},
-			want:        false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := containsErrorMessage(tt.errResp, tt.searchTerms...)
-			if got != tt.want {
-				t.Errorf("containsErrorMessage() = %v, want %v", got, tt.want)
-			}
-		})
-	}
-}
-
 // ---- Planning Function Tests ----
 
 func TestPlanTeams(t *testing.T) {
@@ -753,9 +555,9 @@ func TestPlanTeams(t *testing.T) {
 	}
 	st := &State{
 		Org: "myorg",
-		ActualTeams: []*github.Team{
-			{ID: new(int64(1)), Slug: new("backend"), Name: new("Backend"), Description: new("Backend team"), Privacy: new("closed")},
-			{ID: new(int64(2)), Slug: new("frontend"), Name: new("Frontend"), Description: new("Old desc"), Privacy: new("closed")},
+		ActualTeams: []*provider.Team{
+			{ID: 1, Slug: "backend", Name: "Backend", Description: "Backend team", Privacy: "closed"},
+			{ID: 2, Slug: "frontend", Name: "Frontend", Description: "Old desc", Privacy: "closed"},
 		},
 	}
 
@@ -870,8 +672,8 @@ func TestPlanRepoPerms(t *testing.T) {
 	}
 	st := &State{
 		Org: "myorg",
-		ActualRepos: []*github.Repository{
-			{Name: new("api"), Topics: []string{"backend"}},
+		ActualRepos: []*provider.Repo{
+			{Name: "api", Topics: []string{"backend"}},
 		},
 	}
 
@@ -916,13 +718,13 @@ func TestPlanCleanups(t *testing.T) {
 	st := &State{
 		Org:          "myorg",
 		ManagedRepos: map[string]bool{"api": true},
-		ActualTeams: []*github.Team{
-			{ID: new(int64(1)), Slug: new("backend")},
-			{ID: new(int64(2)), Slug: new("old-team")},
+		ActualTeams: []*provider.Team{
+			{ID: 1, Slug: "backend"},
+			{ID: 2, Slug: "old-team"},
 		},
-		ActualRepos: []*github.Repository{
-			{Name: new("api")},
-			{Name: new("legacy-app")},
+		ActualRepos: []*provider.Repo{
+			{Name: "api"},
+			{Name: "legacy-app"},
 		},
 	}
 
@@ -1455,10 +1257,10 @@ func TestPlanTeams_NotificationSetting(t *testing.T) {
 	}
 	st := &State{
 		Org: "myorg",
-		ActualTeams: []*github.Team{
-			{Slug: new("agrees"), Name: new("Agrees"), NotificationSetting: new(config.NotificationsDisabled)},
-			{Slug: new("differs"), Name: new("Differs"), NotificationSetting: new(config.NotificationsEnabled)},
-			{Slug: new("silent"), Name: new("Silent"), NotificationSetting: new(config.NotificationsEnabled)},
+		ActualTeams: []*provider.Team{
+			{Slug: "agrees", Name: "Agrees", NotificationSetting: config.NotificationsDisabled},
+			{Slug: "differs", Name: "Differs", NotificationSetting: config.NotificationsEnabled},
+			{Slug: "silent", Name: "Silent", NotificationSetting: config.NotificationsEnabled},
 		},
 	}
 

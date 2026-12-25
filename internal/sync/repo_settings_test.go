@@ -10,21 +10,23 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/google/go-github/v93/github"
 	"gopkg.in/yaml.v3"
 
 	"github.com/DragonSecurity/gomgr/internal/config"
+	"github.com/DragonSecurity/gomgr/internal/provider"
 	"github.com/DragonSecurity/gomgr/internal/util"
 )
 
-func repoWith(name string, autoMerge, mergeCommit, deleteBranch bool) *github.Repository {
-	return &github.Repository{
-		Name:                new(name),
-		AllowAutoMerge:      new(autoMerge),
-		AllowMergeCommit:    new(mergeCommit),
-		DeleteBranchOnMerge: new(deleteBranch),
-		AllowSquashMerge:    new(true),
-		Visibility:          new("private"),
+func repoWith(name string, autoMerge, mergeCommit, deleteBranch bool) *provider.Repo {
+	return &provider.Repo{
+		Name:       name,
+		Visibility: "private",
+		Settings: map[string]bool{
+			provider.SettingAllowAutoMerge:      autoMerge,
+			provider.SettingAllowMergeCommit:    mergeCommit,
+			provider.SettingDeleteBranchOnMerge: deleteBranch,
+			provider.SettingAllowSquashMerge:    true,
+		},
 	}
 }
 
@@ -43,7 +45,7 @@ var houseStyle = config.RepoSettingsConfig{
 func TestPlanRepoSettingsOnlyPlansRealDifferences(t *testing.T) {
 	cfg := cfgWithDefaults(houseStyle)
 	bySettings := map[string]repoSettings{"conforming": {}, "legacy": {}}
-	existing := map[string]*github.Repository{
+	existing := map[string]*provider.Repo{
 		// Already matches the house style.
 		"conforming": repoWith("conforming", true, false, true),
 		// One gomgr did not create.
@@ -78,7 +80,7 @@ func TestPlanRepoSettingsRepoOverridesOrgDefault(t *testing.T) {
 		"special": {settings: config.RepoSettingsConfig{AllowMergeCommit: ptrTo(true)}},
 	}
 	// Matches the org default, but the override wants merge commits back on.
-	existing := map[string]*github.Repository{"special": repoWith("special", true, false, true)}
+	existing := map[string]*provider.Repo{"special": repoWith("special", true, false, true)}
 
 	changes, _, _ := planRepoSettings(context.Background(), nil, cfg, bySettings, existing)
 	if len(changes) != 1 {
@@ -96,9 +98,9 @@ func TestPlanRepoSettingsRepoOverridesOrgDefault(t *testing.T) {
 func TestPlanRepoSettingsSkipsWhatItCannotTouch(t *testing.T) {
 	cfg := cfgWithDefaults(houseStyle)
 	archived := repoWith("frozen", false, true, false)
-	archived.Archived = new(true)
+	archived.Archived = true
 	bySettings := map[string]repoSettings{"frozen": {}, "brand-new": {}}
-	existing := map[string]*github.Repository{"frozen": archived}
+	existing := map[string]*provider.Repo{"frozen": archived}
 
 	changes, warnings, _ := planRepoSettings(context.Background(), nil, cfg, bySettings, existing)
 	if len(changes) != 0 {
@@ -112,7 +114,7 @@ func TestPlanRepoSettingsSkipsWhatItCannotTouch(t *testing.T) {
 func TestPlanRepoSettingsIsInertWithoutConfig(t *testing.T) {
 	cfg := &config.Root{App: config.AppConfig{Org: "myorg"}}
 	bySettings := map[string]repoSettings{"anything": {}}
-	existing := map[string]*github.Repository{"anything": repoWith("anything", false, true, false)}
+	existing := map[string]*provider.Repo{"anything": repoWith("anything", false, true, false)}
 
 	changes, warnings, _ := planRepoSettings(context.Background(), nil, cfg, bySettings, existing)
 	if len(changes) != 0 || len(warnings) != 0 {
@@ -121,7 +123,7 @@ func TestPlanRepoSettingsIsInertWithoutConfig(t *testing.T) {
 }
 
 func TestPlanRepoVisibilityNeedsBothKeys(t *testing.T) {
-	existing := map[string]*github.Repository{"gomgr": repoWith("gomgr", true, false, true)} // private
+	existing := map[string]*provider.Repo{"gomgr": repoWith("gomgr", true, false, true)} // private
 	bySettings := map[string]repoSettings{"gomgr": {visibility: "public"}}
 
 	t.Run("declared but not enabled only warns", func(t *testing.T) {
@@ -230,20 +232,13 @@ func yamlUnmarshalStrict(t *testing.T, src string, out any) error {
 
 func structFields(v any) string { return fmt.Sprintf("%#v", v) }
 
-// securityRepo builds a repository reporting the security_and_analysis
-// statuses given, in the shape GitHub returns them.
-func securityRepo(name string, statuses map[string]string) *github.Repository {
-	sa := &github.SecurityAndAnalysis{}
-	if v, ok := statuses["secret_scanning"]; ok {
-		sa.SecretScanning = &github.SecretScanning{Status: new(v)}
+// securityRepo builds a repository reporting the security statuses given.
+func securityRepo(name string, statuses map[string]string) *provider.Repo {
+	r := &provider.Repo{Name: name, Visibility: "public", Settings: map[string]bool{}}
+	for setting, status := range statuses {
+		r.Settings[setting] = status == "enabled"
 	}
-	if v, ok := statuses["secret_scanning_push_protection"]; ok {
-		sa.SecretScanningPushProtection = &github.SecretScanningPushProtection{Status: new(v)}
-	}
-	if v, ok := statuses["dependabot_security_updates"]; ok {
-		sa.DependabotSecurityUpdates = &github.DependabotSecurityUpdates{Status: new(v)}
-	}
-	return &github.Repository{Name: new(name), Visibility: new("public"), SecurityAndAnalysis: sa}
+	return r
 }
 
 func TestPlanRepoSettingsReconcilesSecurityAnalyses(t *testing.T) {
@@ -252,7 +247,7 @@ func TestPlanRepoSettingsReconcilesSecurityAnalyses(t *testing.T) {
 		SecretScanningPushProtection: ptrTo(true),
 	})
 	bySettings := map[string]repoSettings{"ward": {}, "already-on": {}}
-	existing := map[string]*github.Repository{
+	existing := map[string]*provider.Repo{
 		"ward": securityRepo("ward", map[string]string{
 			"secret_scanning": "disabled", "secret_scanning_push_protection": "disabled",
 		}),
@@ -291,8 +286,8 @@ func TestPlanRepoSettingsReconcilesSecurityAnalyses(t *testing.T) {
 func TestPlanRepoSettingsLeavesUnreportedSecurityAlone(t *testing.T) {
 	cfg := cfgWithDefaults(config.RepoSettingsConfig{SecretScanning: ptrTo(true)})
 	bySettings := map[string]repoSettings{"quiet": {}}
-	existing := map[string]*github.Repository{
-		"quiet": {Name: new("quiet"), Visibility: new("public")},
+	existing := map[string]*provider.Repo{
+		"quiet": {Name: "quiet", Visibility: "public"},
 	}
 
 	changes, warnings, err := planRepoSettings(context.Background(), nil, cfg, bySettings, existing)
@@ -340,7 +335,7 @@ func TestWarnSecretScanningDependency(t *testing.T) {
 	t.Run("stays quiet when GitHub did not say", func(t *testing.T) {
 		got := warnSecretScanningDependency(
 			config.RepoSettingsConfig{SecretScanningPushProtection: ptrTo(true)},
-			&github.Repository{Name: new("ward")}, "ward")
+			&provider.Repo{Name: "ward"}, "ward")
 		if len(got) != 0 {
 			t.Errorf("warnings = %v, want none; a guess here is noise", got)
 		}
@@ -439,5 +434,32 @@ func TestEveryRepoSettingIsWiredUp(t *testing.T) {
 				t.Error("no settingField reconciles this; it would be accepted in config and never applied")
 			}
 		})
+	}
+}
+
+// The other half of the wiring: a setting the planner reconciles but the GitHub
+// client does not know would fail on apply, or be reported as unreported
+// forever.
+func TestEverySettingFieldRoundTripsThroughGitHub(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var sent map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&sent)
+		_ = json.NewEncoder(w).Encode(sent)
+	}))
+	defer server.Close()
+	client := newTestClient(t, server)
+
+	for _, f := range settingFields {
+		for _, want := range []bool{true, false} {
+			got, err := client.UpdateRepo(context.Background(), "myorg", "ward",
+				provider.RepoPatch{Settings: map[string]bool{f.name: want}})
+			if err != nil {
+				t.Errorf("%s: %v", f.name, err)
+				continue
+			}
+			if on, reported := got.Settings[f.name]; !reported || on != want {
+				t.Errorf("%s = (%v, %v), want %v reported back", f.name, on, reported, want)
+			}
+		}
 	}
 }

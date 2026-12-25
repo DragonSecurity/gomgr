@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/DragonSecurity/gomgr/internal/config"
-	"github.com/DragonSecurity/gomgr/internal/gh"
+	"github.com/DragonSecurity/gomgr/internal/provider"
 )
 
 // refAll and refDefaultBranch are GitHub's magic ref selectors.
@@ -104,7 +104,7 @@ func newRouteDecider(cfg *config.Root, st *State, bySettings map[string]repoSett
 		}
 	}
 	for _, r := range st.ActualRepos {
-		d.defaultBranch[strings.ToLower(r.GetName())] = r.GetDefaultBranch()
+		d.defaultBranch[strings.ToLower(r.Name)] = r.DefaultBranch
 	}
 	return d
 }
@@ -266,7 +266,7 @@ func bypassesDirectPush(actors []config.BypassActorConfig, appID int64) bool {
 // ExplainFileRoutes reports the route gomgr would take for each managed
 // repository's file writes, and why. It exists so the decision can be inspected
 // without applying anything.
-func ExplainFileRoutes(ctx context.Context, c *gh.Client, cfg *config.Root) []string {
+func ExplainFileRoutes(ctx context.Context, c provider.Provider, cfg *config.Root) []string {
 	st := &State{Org: cfg.App.Org}
 	if err := prefetchState(ctx, c, st); err != nil {
 		return []string{fmt.Sprintf("prefetch: %v", err)}

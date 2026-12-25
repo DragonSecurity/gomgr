@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/DragonSecurity/gomgr/internal/gh"
+	"github.com/DragonSecurity/gomgr/internal/provider"
 	"github.com/DragonSecurity/gomgr/internal/util"
 )
 
@@ -14,14 +14,14 @@ import (
 // Implementations should be idempotent where possible; the planner already
 // filters out no-op changes, but partial failures mid-apply are possible.
 type Handler interface {
-	Apply(ctx context.Context, c *gh.Client, ch util.Change) error
+	Apply(ctx context.Context, c provider.Provider, ch util.Change) error
 }
 
 // HandlerFunc adapts an ordinary function to the Handler interface.
-type HandlerFunc func(ctx context.Context, c *gh.Client, ch util.Change) error
+type HandlerFunc func(ctx context.Context, c provider.Provider, ch util.Change) error
 
 // Apply implements Handler.
-func (f HandlerFunc) Apply(ctx context.Context, c *gh.Client, ch util.Change) error {
+func (f HandlerFunc) Apply(ctx context.Context, c provider.Provider, ch util.Change) error {
 	return f(ctx, c, ch)
 }
 
@@ -118,6 +118,6 @@ func buildDefaultRegistry() *HandlerRegistry {
 // applyCustomRoleNoop is a placeholder for custom-role changes; they are
 // dispatched via applyCustomRoleChanges before the main loop runs, so this
 // handler is only consulted for precedence ordering and should never execute.
-func applyCustomRoleNoop(_ context.Context, _ *gh.Client, ch util.Change) error {
+func applyCustomRoleNoop(_ context.Context, _ provider.Provider, ch util.Change) error {
 	return fmt.Errorf("custom-role change reached generic apply loop: %s:%s %s", ch.Scope, ch.Action, ch.Target)
 }
