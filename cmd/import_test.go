@@ -201,3 +201,13 @@ func TestNewClientLeavesConfigAloneWithoutFlags(t *testing.T) {
 		t.Errorf("app config = %+v, want it untouched when no flags are set", cfg.App)
 	}
 }
+
+// An organization of the same name may well exist on GitHub, so a Forgejo
+// configuration must stop here rather than be applied to it.
+func TestNewClientRefusesAnotherProvider(t *testing.T) {
+	t.Setenv("GITHUB_TOKEN", "unused")
+	cfg := &config.Root{App: config.AppConfig{Org: "myorg", Provider: config.ProviderForgejo}}
+	if _, err := newClient(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), "forgejo") {
+		t.Fatalf("err = %v, want the provider refused", err)
+	}
+}

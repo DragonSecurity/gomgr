@@ -7,6 +7,10 @@ import (
 )
 
 type AppConfig struct {
+	// Provider is the forge this configuration is for, ProviderGitHub when
+	// empty. ProviderForgejo can be validated but not yet synced.
+	Provider string `yaml:"provider,omitempty"`
+
 	AppID      int64  `yaml:"app_id,omitempty"`
 	PrivateKey string `yaml:"private_key,omitempty"`
 	Org        string `yaml:"org"`
