@@ -246,7 +246,7 @@ func (r *Root) Validate() error {
 	if err := r.validateRepoDefinitions(); err != nil {
 		return err
 	}
-	return nil
+	return r.validateProvider()
 }
 
 // validateRepoDefinitions checks repos.yaml. The entries take the same shape as

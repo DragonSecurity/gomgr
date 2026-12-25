@@ -140,6 +140,7 @@ Warnings: 1
 ### `app.yaml`
 ```yaml
 org: KaMuses
+provider: github                # the default; forgejo is validate-only for now, see below
 # GitHub App auth (preferred):
 app_id: 1719369                 # or set via env GITHUB_APP_ID
 private_key: ./app-private.pem  # file path or raw PEM; env GITHUB_APP_PRIVATE_KEY also works
@@ -213,6 +214,29 @@ files:
     content: |
       * @{{.Org}}/platform-team
 ```
+
+### Choosing a provider
+
+`provider:` names the forge a configuration is written for: `github` (the
+default) or `forgejo`.
+
+**Forgejo support is not finished.** `gomgr validate` accepts the value, and
+`sync` and `import` refuse it. It exists so that a configuration can be prepared
+and checked first.
+
+A Forgejo team has one access level for all of its repositories, so with
+`provider: forgejo`, validation rejects a team that mixes them:
+
+```
+team "Core" has mixed permissions (admin on web; push on api, docs); a Forgejo team has one access level for all its repositories — split it into one team per level
+```
+
+`read`/`pull` and `write`/`push` are two names for one level and can be mixed. A
+permission inherited through `from:` counts. Other GitHub-only settings are not
+checked yet.
+
+> gomgr releases from before this key ignore it and treat the configuration as a
+> GitHub one. Do not run them on a directory meant for Forgejo.
 
 ### Archiving instead of deleting
 
