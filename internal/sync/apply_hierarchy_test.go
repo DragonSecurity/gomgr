@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/DragonSecurity/gomgr/internal/provider"
 	"github.com/DragonSecurity/gomgr/internal/util"
 )
 
@@ -135,7 +136,7 @@ func TestApplyOrgOwnerEnsureAndRemove(t *testing.T) {
 	if err := applyOrgOwnerEnsure(context.Background(), c, ch); err != nil {
 		t.Fatalf("applyOrgOwnerEnsure: %v", err)
 	}
-	if gotRole != orgRoleAdmin {
+	if gotRole != provider.OrgRoleAdmin {
 		t.Errorf("promotion should send role=admin, got %q", gotRole)
 	}
 
@@ -144,7 +145,7 @@ func TestApplyOrgOwnerEnsureAndRemove(t *testing.T) {
 		t.Fatalf("applyOrgOwnerRemove: %v", err)
 	}
 	// Demotion drops the role; it does not remove the account from the org.
-	if gotRole != orgRoleMember {
+	if gotRole != provider.OrgRoleMember {
 		t.Errorf("demotion should send role=member, got %q", gotRole)
 	}
 }

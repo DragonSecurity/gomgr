@@ -6,10 +6,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/google/go-github/v93/github"
-
 	"github.com/DragonSecurity/gomgr/internal/config"
-	"github.com/DragonSecurity/gomgr/internal/gh"
+	"github.com/DragonSecurity/gomgr/internal/provider"
 	"github.com/DragonSecurity/gomgr/internal/util"
 )
 
@@ -17,7 +15,7 @@ import (
 // absent permission ranks below every real one, so a value gomgr does not
 // recognize can never be read as covering a grant it does not cover.
 func permRank(p string) int {
-	switch normalizePermission(p) {
+	switch provider.NormalizePermission(p) {
 	case permPull:
 		return 1
 	case permTriage:
@@ -63,7 +61,7 @@ func higherPerm(a, b string) string {
 // under this model, so every direct grant they hold is excess. That is the
 // intended reading of "all access flows through teams", and it is why this
 // takes an explicit flag rather than riding along with another one.
-func planCollaborators(ctx context.Context, c *gh.Client, cfg *config.Root, st *State, desired map[string]config.TeamConfig) ([]util.Change, []string, error) {
+func planCollaborators(ctx context.Context, c provider.Provider, cfg *config.Root, st *State, desired map[string]config.TeamConfig) ([]util.Change, []string, error) {
 	if !cfg.App.RemoveExcessCollaborators && !cfg.App.DryWarnings.WarnExcessCollaborators {
 		return nil, nil, nil
 	}
@@ -166,7 +164,7 @@ func describePerm(p string) string {
 // is about to create grants what the config says it will. Erring toward the
 // larger entitlement means the only grants revoked are ones nothing else
 // justifies.
-func entitlements(ctx context.Context, c *gh.Client, st *State, desired map[string]config.TeamConfig) (map[string]map[string]string, error) {
+func entitlements(ctx context.Context, c provider.Provider, st *State, desired map[string]config.TeamConfig) (map[string]map[string]string, error) {
 	actualMembers, err := st.allTeamMembers(ctx, c)
 	if err != nil {
 		return nil, err
@@ -251,57 +249,18 @@ func entitlements(ctx context.Context, c *gh.Client, st *State, desired map[stri
 	return out, nil
 }
 
-// affiliationDirect asks GitHub for only the grants made against a repository
-// itself, excluding access that arrives through a team or through organization
-// membership. That exclusion is the whole distinction this file draws.
-const affiliationDirect = "direct"
-
 // fetchDirectCollaborators returns the logins holding a grant made against this
 // repository itself, and the permission each holds.
-func fetchDirectCollaborators(ctx context.Context, c *gh.Client, org, repo string) (map[string]string, error) {
-	opt := &github.ListCollaboratorsOptions{
-		Affiliation: affiliationDirect,
-		ListOptions: github.ListOptions{PerPage: defaultPerPage},
-	}
-	out := map[string]string{}
-	if err := paginate(func(opts *github.ListOptions) (*github.Response, error) {
-		opt.ListOptions = *opts
-		users, resp, err := c.REST.Repositories.ListCollaborators(ctx, org, repo, opt)
-		if err != nil {
-			return nil, err
-		}
-		for _, u := range users {
-			out[strings.ToLower(u.GetLogin())] = collaboratorPermission(u)
-		}
-		return resp, nil
-	}); err != nil {
+func fetchDirectCollaborators(ctx context.Context, c provider.Provider, org, repo string) (map[string]string, error) {
+	grants, err := c.ListDirectCollaborators(ctx, org, repo)
+	if err != nil {
 		return nil, fmt.Errorf("list direct collaborators of %s/%s: %w", org, repo, err)
 	}
+	out := map[string]string{}
+	for _, g := range grants {
+		out[strings.ToLower(g.Name)] = g.Permission
+	}
 	return out, nil
-}
-
-// collaboratorPermission reads the permission off a collaborator entry.
-// role_name is the precise answer and names custom roles too; the boolean
-// permissions block is the fallback for responses that omit it.
-func collaboratorPermission(u *github.User) string {
-	if role := u.GetRoleName(); role != "" {
-		return normalizePermission(role)
-	}
-	switch p := u.Permissions; {
-	case p == nil:
-		return ""
-	case p.GetAdmin():
-		return permAdmin
-	case p.GetMaintain():
-		return permMaintain
-	case p.GetPush():
-		return permPush
-	case p.GetTriage():
-		return permTriage
-	case p.GetPull():
-		return permPull
-	}
-	return ""
 }
 
 // sortedKeysOf returns a string-keyed map's keys in a stable order.

@@ -14,6 +14,7 @@ import (
 
 	"github.com/DragonSecurity/gomgr/internal/config"
 	"github.com/DragonSecurity/gomgr/internal/gh"
+	"github.com/DragonSecurity/gomgr/internal/provider"
 	"github.com/DragonSecurity/gomgr/internal/util"
 )
 
@@ -606,7 +607,7 @@ func TestApplyRepoTopicsEnsure(t *testing.T) {
 }
 
 func TestApplyHandlers_InvalidDetails(t *testing.T) {
-	handlers := map[string]func(context.Context, *gh.Client, util.Change) error{
+	handlers := map[string]func(context.Context, provider.Provider, util.Change) error{
 		"team:create":          applyTeamCreate,
 		"team:update":          applyTeamUpdate,
 		"team:delete":          applyTeamDelete,

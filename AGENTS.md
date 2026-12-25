@@ -284,6 +284,15 @@ This tool acts as a powerful automation agent that can modify organization membe
 - **Store credentials securely** using GitHub Secrets or secure vault solutions
 - **Audit changes** by reviewing agent logs and GitHub audit logs
 
+## Code Layout: the Provider Seam
+
+`internal/provider` defines, in gomgr's own types, everything a sync asks of a
+forge. `internal/gh` implements it for GitHub and is where go-github types
+belong. `internal/sync` plans and applies against the interface.
+
+Rulesets and custom repository roles are GitHub's alone, so they are not in the
+interface: that code calls `requireGitHub` and uses GitHub's types directly.
+
 ## Contributing to Agent Development
 
 When contributing new agent capabilities:

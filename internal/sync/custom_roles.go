@@ -8,7 +8,7 @@ import (
 	"github.com/google/go-github/v93/github"
 
 	"github.com/DragonSecurity/gomgr/internal/config"
-	"github.com/DragonSecurity/gomgr/internal/gh"
+	"github.com/DragonSecurity/gomgr/internal/provider"
 	"github.com/DragonSecurity/gomgr/internal/util"
 )
 
@@ -23,7 +23,7 @@ type customRoleChange struct {
 }
 
 // planCustomRoles determines what custom repository role changes are needed
-func planCustomRoles(ctx context.Context, c *gh.Client, cfg *config.Root, st *State) ([]util.Change, error) {
+func planCustomRoles(ctx context.Context, p provider.Provider, cfg *config.Root, st *State) ([]util.Change, error) {
 	var out []util.Change
 	org := st.Org
 
@@ -33,6 +33,10 @@ func planCustomRoles(ctx context.Context, c *gh.Client, cfg *config.Root, st *St
 	}
 
 	// Fetch existing custom roles from GitHub
+	c, err := requireGitHub(p, featureCustomRoles)
+	if err != nil {
+		return out, err
+	}
 	existingRolesResp, _, err := c.REST.Organizations.ListCustomRepoRoles(ctx, org)
 	if err != nil {
 		// If the org doesn't have custom roles enabled (not Enterprise Cloud),
@@ -118,7 +122,7 @@ func planCustomRoles(ctx context.Context, c *gh.Client, cfg *config.Root, st *St
 }
 
 // planCustomRoleCleanups determines which custom roles should be deleted
-func planCustomRoleCleanups(ctx context.Context, c *gh.Client, cfg *config.Root, st *State) ([]util.Change, []string, error) {
+func planCustomRoleCleanups(ctx context.Context, p provider.Provider, cfg *config.Root, st *State) ([]util.Change, []string, error) {
 	var out []util.Change
 	var warnings []string
 	org := st.Org
@@ -128,6 +132,10 @@ func planCustomRoleCleanups(ctx context.Context, c *gh.Client, cfg *config.Root,
 	}
 
 	// Fetch existing custom roles
+	c, err := requireGitHub(p, featureCustomRoles)
+	if err != nil {
+		return out, warnings, err
+	}
 	existingRolesResp, _, err := c.REST.Organizations.ListCustomRepoRoles(ctx, org)
 	if err != nil {
 		// If custom roles aren't available, skip cleanup
@@ -172,7 +180,7 @@ func planCustomRoleCleanups(ctx context.Context, c *gh.Client, cfg *config.Root,
 }
 
 // applyCustomRoleChanges handles creating, updating, and deleting custom roles
-func applyCustomRoleChanges(ctx context.Context, c *gh.Client, changes []util.Change) error {
+func applyCustomRoleChanges(ctx context.Context, p provider.Provider, changes []util.Change) error {
 	for _, ch := range changes {
 		if !strings.HasPrefix(ch.Scope, "custom-role") {
 			continue
@@ -180,7 +188,11 @@ func applyCustomRoleChanges(ctx context.Context, c *gh.Client, changes []util.Ch
 
 		util.Infof("custom-role:%s %s", ch.Action, ch.Target)
 
-		if err := gh.RespectRate(ctx, c.REST); err != nil {
+		c, err := requireGitHub(p, featureCustomRoles)
+		if err != nil {
+			return err
+		}
+		if err := c.RespectRate(ctx); err != nil {
 			util.Warnf("rate limit check failed: %v", err)
 		}
 

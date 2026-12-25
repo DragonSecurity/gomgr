@@ -6,10 +6,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/google/go-github/v93/github"
-
 	"github.com/DragonSecurity/gomgr/internal/config"
-	"github.com/DragonSecurity/gomgr/internal/gh"
+	"github.com/DragonSecurity/gomgr/internal/provider"
 	"github.com/DragonSecurity/gomgr/internal/util"
 )
 
@@ -30,7 +28,7 @@ const detailArchived = "archived"
 // opposite ends of the plan: an archived repository rejects writes, so
 // un-archiving precedes the file, settings and topic changes for that
 // repository, and archiving follows them.
-func planRepoArchive(org string, bySettings map[string]repoSettings, existingRepos map[string]*github.Repository) []util.Change {
+func planRepoArchive(org string, bySettings map[string]repoSettings, existingRepos map[string]*provider.Repo) []util.Change {
 	var out []util.Change
 	for _, repo := range sortedKeys(bySettings) {
 		want := bySettings[repo].archived
@@ -46,7 +44,7 @@ func planRepoArchive(org string, bySettings map[string]repoSettings, existingRep
 			}
 			continue
 		}
-		if current.GetArchived() == *want {
+		if current.Archived == *want {
 			continue
 		}
 		scope := scopeRepoArchive
@@ -61,10 +59,10 @@ func planRepoArchive(org string, bySettings map[string]repoSettings, existingRep
 // archiveChange builds one archive or un-archive change. name is taken from
 // GitHub when it is known, so the API call carries the repository's real
 // casing rather than the lowercased key.
-func archiveChange(scope, org string, current *github.Repository, repo string, archived bool) util.Change {
+func archiveChange(scope, org string, current *provider.Repo, repo string, archived bool) util.Change {
 	name := repo
-	if current != nil && current.GetName() != "" {
-		name = current.GetName()
+	if current != nil && current.Name != "" {
+		name = current.Name
 	}
 	return util.Change{
 		Scope:  scope,
@@ -107,9 +105,9 @@ func planUnmanagedArchive(cfg *config.Root, st *State) ([]util.Change, []string)
 	var archived []string
 	declared := declaredInReposFile(cfg)
 	for _, repo := range st.ActualRepos {
-		name := repo.GetName()
+		name := repo.Name
 		key := strings.ToLower(name)
-		if st.ManagedRepos[key] || declared[key] || repo.GetArchived() {
+		if st.ManagedRepos[key] || declared[key] || repo.Archived {
 			continue
 		}
 		archived = append(archived, name)
@@ -140,7 +138,7 @@ func planUnmanagedArchive(cfg *config.Root, st *State) ([]util.Change, []string)
 }
 
 // applyRepoArchiveEnsure sets or clears a repository's archived flag.
-func applyRepoArchiveEnsure(ctx context.Context, c *gh.Client, ch util.Change) error {
+func applyRepoArchiveEnsure(ctx context.Context, c provider.Provider, ch util.Change) error {
 	d, err := extractDetails(ch)
 	if err != nil {
 		return err
@@ -149,9 +147,7 @@ func applyRepoArchiveEnsure(ctx context.Context, c *gh.Client, ch util.Change) e
 	repo := detailString(d, "repo")
 	archived := detailBool(d, detailArchived)
 
-	_, _, err = c.REST.Repositories.Edit(ctx, org, repo, &github.Repository{
-		Archived: new(archived),
-	})
+	_, err = c.UpdateRepo(ctx, org, repo, provider.RepoPatch{Archived: new(archived)})
 	if err != nil {
 		verb := "archive"
 		if !archived {

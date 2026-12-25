@@ -4,37 +4,30 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"reflect"
 	"regexp"
 	"sort"
 	"strings"
 
-	"github.com/google/go-github/v93/github"
-
 	"github.com/DragonSecurity/gomgr/internal/config"
-	"github.com/DragonSecurity/gomgr/internal/gh"
+	"github.com/DragonSecurity/gomgr/internal/provider"
 	"github.com/DragonSecurity/gomgr/internal/util"
 )
-
-const defaultPerPage = 100
 
 var validTopicRe = regexp.MustCompile(`^[a-z0-9-]+$`)
 
 const (
-	roleMaintainer = "maintainer"
-	roleMember     = "member"
+	roleMaintainer = provider.TeamRoleMaintainer
+	roleMember     = provider.TeamRoleMember
 )
 
 // Repository permission levels used across planning and apply.
 const (
-	permPull     = "pull"
-	permTriage   = "triage"
-	permPush     = "push"
-	permMaintain = "maintain"
-	permAdmin    = "admin"
-	// permRead is GitHub's name for permPull in some API responses.
-	permRead = "read"
+	permPull     = provider.PermPull
+	permTriage   = provider.PermTriage
+	permPush     = provider.PermPush
+	permMaintain = provider.PermMaintain
+	permAdmin    = provider.PermAdmin
 )
 
 // Repository visibilities. GitHub rejects anything else.
@@ -116,13 +109,6 @@ const (
 	precedenceTeamDelete        = 90
 	precedenceRepoDelete        = 90
 	precedenceCustomRoleDelete  = 95
-)
-
-const (
-	errTermSHA            = "sha"
-	errTermSHANotSupplied = "wasn't supplied"
-	errTermRefExists      = "reference already exists"
-	errTermNameExists     = "already exists"
 )
 
 type teamMemberChange struct {
@@ -410,25 +396,9 @@ func resolveTemplate(_ string, settings repoSettings, allRepos map[string]repoSe
 	return result, nil
 }
 
-// paginate calls fn repeatedly, advancing through pages until there are no more.
-func paginate(fn func(opts *github.ListOptions) (*github.Response, error)) error {
-	opts := &github.ListOptions{PerPage: defaultPerPage}
-	for {
-		resp, err := fn(opts)
-		if err != nil {
-			return err
-		}
-		if resp == nil || resp.NextPage == 0 {
-			break
-		}
-		opts.Page = resp.NextPage
-	}
-	return nil
-}
-
 // ---- planning ----
 
-func planTeams(_ context.Context, _ *gh.Client, cfg *config.Root, st *State) ([]util.Change, map[string]config.TeamConfig, error) {
+func planTeams(_ context.Context, _ provider.Provider, cfg *config.Root, st *State) ([]util.Change, map[string]config.TeamConfig, error) {
 	var out []util.Change
 	desired := map[string]config.TeamConfig{}
 
@@ -443,9 +413,9 @@ func planTeams(_ context.Context, _ *gh.Client, cfg *config.Root, st *State) ([]
 	}
 
 	// use prefetched teams
-	actualBySlug := map[string]*github.Team{}
+	actualBySlug := map[string]*provider.Team{}
 	for _, t := range st.ActualTeams {
-		actualBySlug[t.GetSlug()] = t
+		actualBySlug[t.Slug] = t
 	}
 
 	// Track state
@@ -487,15 +457,15 @@ func planTeams(_ context.Context, _ *gh.Client, cfg *config.Root, st *State) ([]
 			"slug": slug,
 			"name": want.Name,
 		}
-		if want.Description != existing.GetDescription() {
+		if want.Description != existing.Description {
 			needsUpdate = true
 			updateDetails["description"] = want.Description
 		}
-		if want.Privacy != "" && want.Privacy != existing.GetPrivacy() {
+		if want.Privacy != "" && want.Privacy != existing.Privacy {
 			needsUpdate = true
 			updateDetails["privacy"] = want.Privacy
 		}
-		if want.NotificationSetting != "" && want.NotificationSetting != existing.GetNotificationSetting() {
+		if want.NotificationSetting != "" && want.NotificationSetting != existing.NotificationSetting {
 			needsUpdate = true
 			updateDetails["notification_setting"] = want.NotificationSetting
 		}
@@ -503,7 +473,7 @@ func planTeams(_ context.Context, _ *gh.Client, cfg *config.Root, st *State) ([]
 		// removal. The apply side cannot tell "leave it alone" from "clear it"
 		// out of an absent value, and GitHub's default for an omitted
 		// parent_team_id is to leave it alone — so an un-nesting has to say so.
-		if currentParent := existing.GetParent().GetSlug(); currentParent != parent {
+		if currentParent := existing.Parent; currentParent != parent {
 			needsUpdate = true
 			if parent == "" {
 				updateDetails["remove_parent"] = true
@@ -523,7 +493,7 @@ func planTeams(_ context.Context, _ *gh.Client, cfg *config.Root, st *State) ([]
 	return out, desired, nil
 }
 
-func planTeamMembership(ctx context.Context, c *gh.Client, st *State, desiredBySlug map[string]config.TeamConfig) ([]util.Change, error) {
+func planTeamMembership(ctx context.Context, c provider.Provider, st *State, desiredBySlug map[string]config.TeamConfig) ([]util.Change, error) {
 	var out []util.Change
 	org := st.Org
 
@@ -540,45 +510,21 @@ func planTeamMembership(ctx context.Context, c *gh.Client, st *State, desiredByS
 		}
 		// actual role map
 		got := map[string]string{}
-		// maintainers
-		mopts := &github.TeamListTeamMembersOptions{Role: roleMaintainer, ListOptions: github.ListOptions{PerPage: defaultPerPage}}
-		if err := paginate(func(opts *github.ListOptions) (*github.Response, error) {
-			mopts.ListOptions = *opts
-			users, resp, err := c.REST.Teams.ListTeamMembersBySlug(ctx, org, slug, mopts)
-			if err != nil {
-				var ghErr *github.ErrorResponse
-				if errors.As(err, &ghErr) && ghErr.Response != nil && ghErr.Response.StatusCode == http.StatusNotFound {
-					return &github.Response{}, nil
-				}
-				return nil, err
-			}
-			for _, u := range users {
-				got[strings.ToLower(u.GetLogin())] = roleMaintainer
-			}
-			return resp, nil
-		}); err != nil {
+		maintainers, err := c.ListTeamMembers(ctx, org, slug, roleMaintainer)
+		if err != nil && !isNotFound(err) {
 			return nil, err
 		}
-		// members
-		memOpts := &github.TeamListTeamMembersOptions{Role: roleMember, ListOptions: github.ListOptions{PerPage: defaultPerPage}}
-		if err := paginate(func(opts *github.ListOptions) (*github.Response, error) {
-			memOpts.ListOptions = *opts
-			users, resp, err := c.REST.Teams.ListTeamMembersBySlug(ctx, org, slug, memOpts)
-			if err != nil {
-				var ghErr *github.ErrorResponse
-				if errors.As(err, &ghErr) && ghErr.Response != nil && ghErr.Response.StatusCode == http.StatusNotFound {
-					return &github.Response{}, nil
-				}
-				return nil, err
-			}
-			for _, u := range users {
-				if _, ok := got[strings.ToLower(u.GetLogin())]; !ok {
-					got[strings.ToLower(u.GetLogin())] = roleMember
-				}
-			}
-			return resp, nil
-		}); err != nil {
+		for _, u := range maintainers {
+			got[strings.ToLower(u)] = roleMaintainer
+		}
+		members, err := c.ListTeamMembers(ctx, org, slug, roleMember)
+		if err != nil && !isNotFound(err) {
 			return nil, err
+		}
+		for _, u := range members {
+			if _, ok := got[strings.ToLower(u)]; !ok {
+				got[strings.ToLower(u)] = roleMember
+			}
 		}
 
 		// Someone already invited to this team is not a member yet, so the
@@ -607,8 +553,7 @@ func planTeamMembership(ctx context.Context, c *gh.Client, st *State, desiredByS
 			if validatedUsers[user] {
 				continue
 			}
-			_, _, err := c.REST.Users.Get(ctx, user)
-			if err != nil {
+			if err := c.CheckUser(ctx, user); err != nil {
 				return nil, fmt.Errorf("user %q in team %q not found on GitHub: %w", user, slug, err)
 			}
 			validatedUsers[user] = true
@@ -653,25 +598,16 @@ func planTeamMembership(ctx context.Context, c *gh.Client, st *State, desiredByS
 // pendingTeamInvitations returns the logins with an unaccepted invitation to a
 // team, lowercased. A team that does not exist yet has none, which is a fact
 // rather than a failure.
-func pendingTeamInvitations(ctx context.Context, c *gh.Client, org, slug string) (map[string]bool, error) {
-	out := map[string]bool{}
-	if err := paginate(func(opts *github.ListOptions) (*github.Response, error) {
-		invites, resp, err := c.REST.Teams.ListPendingTeamInvitationsBySlug(ctx, org, slug, opts)
-		if err != nil {
-			var ghErr *github.ErrorResponse
-			if errors.As(err, &ghErr) && ghErr.Response != nil && ghErr.Response.StatusCode == http.StatusNotFound {
-				return &github.Response{}, nil
-			}
-			return nil, err
-		}
-		for _, inv := range invites {
-			if login := inv.GetLogin(); login != "" {
-				out[strings.ToLower(login)] = true
-			}
-		}
-		return resp, nil
-	}); err != nil {
+func pendingTeamInvitations(ctx context.Context, c provider.Provider, org, slug string) (map[string]bool, error) {
+	logins, err := c.ListPendingTeamMembers(ctx, org, slug)
+	if err != nil && !isNotFound(err) {
 		return nil, fmt.Errorf("list pending invitations for team %q: %w", slug, err)
+	}
+	out := map[string]bool{}
+	for _, login := range logins {
+		if login != "" {
+			out[strings.ToLower(login)] = true
+		}
 	}
 	return out, nil
 }
@@ -844,10 +780,10 @@ func mergeRepoSettingsConfig(into, from config.RepoSettingsConfig, conflict func
 		{"allow_rebase_merge", &into.AllowRebaseMerge, from.AllowRebaseMerge},
 		{"delete_branch_on_merge", &into.DeleteBranchOnMerge, from.DeleteBranchOnMerge},
 		{"allow_update_branch", &into.AllowUpdateBranch, from.AllowUpdateBranch},
-		{settingSecretScanning, &into.SecretScanning, from.SecretScanning},
-		{settingSecretScanningPushProtection, &into.SecretScanningPushProtection, from.SecretScanningPushProtection},
-		{settingSecretScanningValidityChecks, &into.SecretScanningValidityChecks, from.SecretScanningValidityChecks},
-		{settingDependabotSecurityUpdates, &into.DependabotSecurityUpdates, from.DependabotSecurityUpdates},
+		{provider.SettingSecretScanning, &into.SecretScanning, from.SecretScanning},
+		{provider.SettingSecretScanningPushProtection, &into.SecretScanningPushProtection, from.SecretScanningPushProtection},
+		{provider.SettingSecretScanningValidityChecks, &into.SecretScanningValidityChecks, from.SecretScanningValidityChecks},
+		{provider.SettingDependabotSecurityUpdates, &into.DependabotSecurityUpdates, from.DependabotSecurityUpdates},
 	}
 	for _, f := range fields {
 		if f.from == nil {
@@ -917,7 +853,7 @@ type teamRepoPermKey = string
 
 // fetchCurrentPermissions fetches the current team-repo permission grants from GitHub.
 // Returns the total count and a map of "team/repo" -> permission string.
-func fetchCurrentPermissions(ctx context.Context, c *gh.Client, cfg *config.Root, org string) (int, map[teamRepoPermKey]string, error) {
+func fetchCurrentPermissions(ctx context.Context, c provider.Provider, cfg *config.Root, org string) (int, map[teamRepoPermKey]string, error) {
 	count := 0
 	permMap := map[teamRepoPermKey]string{}
 	for _, t := range cfg.Team {
@@ -925,80 +861,35 @@ func fetchCurrentPermissions(ctx context.Context, c *gh.Client, cfg *config.Root
 			return 0, nil, ctx.Err()
 		}
 		teamSlug := t.ResolvedSlug()
-		if err := paginate(func(opts *github.ListOptions) (*github.Response, error) {
-			teamRepos, resp, err := c.REST.Teams.ListTeamReposBySlug(ctx, org, teamSlug, opts)
-			if err != nil {
-				var ghErr *github.ErrorResponse
-				if errors.As(err, &ghErr) && ghErr.Response != nil && ghErr.Response.StatusCode == http.StatusNotFound {
-					return &github.Response{}, nil
-				}
-				return nil, err
-			}
-			count += len(teamRepos)
-			for _, repo := range teamRepos {
-				repoName := strings.ToLower(repo.GetName())
-				perm := extractRepoPerm(repo)
-				permMap[teamSlug+"/"+repoName] = perm
-			}
-			return resp, nil
-		}); err != nil {
+		grants, err := c.ListTeamRepos(ctx, org, teamSlug)
+		if err != nil && !isNotFound(err) {
 			return 0, nil, fmt.Errorf("fetch permissions for team %s: %w", teamSlug, err)
+		}
+		count += len(grants)
+		for _, g := range grants {
+			permMap[teamSlug+"/"+strings.ToLower(g.Name)] = g.Permission
 		}
 	}
 	return count, permMap, nil
-}
-
-// extractRepoPerm returns the highest permission level granted to a team for a repo.
-func extractRepoPerm(repo *github.Repository) string {
-	p := repo.Permissions
-	if p == nil {
-		return ""
-	}
-	switch {
-	case p.Admin != nil && *p.Admin:
-		return permAdmin
-	case p.Maintain != nil && *p.Maintain:
-		return permMaintain
-	case p.Push != nil && *p.Push:
-		return permPush
-	case p.Triage != nil && *p.Triage:
-		return permTriage
-	case p.Pull != nil && *p.Pull:
-		return permPull
-	default:
-		return ""
-	}
 }
 
 // planTeamCleanups generates delete changes for teams not in the desired set.
 func planTeamCleanups(st *State, org string, desired map[string]config.TeamConfig) ([]util.Change, error) {
 	var out []util.Change
 	for _, at := range st.ActualTeams {
-		if _, ok := desired[at.GetSlug()]; !ok {
-			out = append(out, util.Change{Scope: scopeTeam, Target: at.GetSlug(), Action: util.ActionDelete, Details: map[string]any{"org": org, "slug": at.GetSlug()}})
+		if _, ok := desired[at.Slug]; !ok {
+			out = append(out, util.Change{Scope: scopeTeam, Target: at.Slug, Action: util.ActionDelete, Details: map[string]any{"org": org, "slug": at.Slug}})
 		}
 	}
 	return out, nil
 }
 
 // planMemberCleanups generates remove changes for org members not in any team.
-func planMemberCleanups(ctx context.Context, c *gh.Client, st *State) ([]util.Change, error) {
+func planMemberCleanups(ctx context.Context, c provider.Provider, st *State) ([]util.Change, error) {
 	var out []util.Change
 	org := st.Org
-	memOpt := &github.ListMembersOptions{
-		Role:        roleMember,
-		ListOptions: github.ListOptions{PerPage: defaultPerPage},
-	}
-	var members []*github.User
-	if err := paginate(func(opts *github.ListOptions) (*github.Response, error) {
-		memOpt.ListOptions = *opts
-		us, resp, err := c.REST.Organizations.ListMembers(ctx, org, memOpt)
-		if err != nil {
-			return nil, err
-		}
-		members = append(members, us...)
-		return resp, nil
-	}); err != nil {
+	members, err := c.ListOrgMembers(ctx, org, provider.OrgRoleMember)
+	if err != nil {
 		return nil, err
 	}
 	byTeam, err := st.allTeamMembers(ctx, c)
@@ -1012,7 +903,7 @@ func planMemberCleanups(ctx context.Context, c *gh.Client, st *State) ([]util.Ch
 		}
 	}
 	for _, u := range members {
-		login := strings.ToLower(u.GetLogin())
+		login := strings.ToLower(u)
 		if !inAnyTeam[login] {
 			out = append(out, util.Change{Scope: scopeOrgMember, Target: login, Action: util.ActionRemove, Details: map[string]any{"org": org, "user": login}})
 		}
@@ -1029,18 +920,18 @@ func planRepoCleanups(cfg *config.Root, st *State) ([]util.Change, []string, err
 	var unmanagedRepos []string
 	var spared []string
 	for _, repo := range st.ActualRepos {
-		repoName := strings.ToLower(repo.GetName())
+		repoName := strings.ToLower(repo.Name)
 		if st.ManagedRepos[repoName] || declared[repoName] {
 			continue
 		}
-		unmanagedRepos = append(unmanagedRepos, repo.GetName())
+		unmanagedRepos = append(unmanagedRepos, repo.Name)
 		// Archiving wins: it is the recoverable direction, and
 		// planUnmanagedArchive has already emitted the archive change.
 		if !cfg.App.DeleteUnmanagedRepos || cfg.App.ArchiveUnmanagedRepos {
 			continue
 		}
-		if repo.GetArchived() {
-			spared = append(spared, repo.GetName())
+		if repo.Archived {
+			spared = append(spared, repo.Name)
 			continue
 		}
 		out = append(out, util.Change{
@@ -1049,7 +940,7 @@ func planRepoCleanups(cfg *config.Root, st *State) ([]util.Change, []string, err
 			Action: util.ActionDelete,
 			Details: map[string]any{
 				"org":  org,
-				"repo": repo.GetName(),
+				"repo": repo.Name,
 			},
 		})
 	}
@@ -1110,7 +1001,7 @@ func declaredInReposFile(cfg *config.Root) map[string]bool {
 	return out
 }
 
-func planCleanups(ctx context.Context, c *gh.Client, cfg *config.Root, st *State, desired map[string]config.TeamConfig) ([]util.Change, []string, error) {
+func planCleanups(ctx context.Context, c provider.Provider, cfg *config.Root, st *State, desired map[string]config.TeamConfig) ([]util.Change, []string, error) {
 	var out []util.Change
 	var warnings []string
 	org := st.Org
@@ -1156,47 +1047,13 @@ func planCleanups(ctx context.Context, c *gh.Client, cfg *config.Root, st *State
 	return out, warnings, nil
 }
 
-// containsErrorMessage checks if a GitHub ErrorResponse contains a specific error message
-// in either the main Message field or in any of the individual Error messages in the Errors array.
-func containsErrorMessage(ghErr *github.ErrorResponse, searchTerms ...string) bool {
-	// Check main message (only if not empty)
-	if ghErr.Message != "" {
-		allFound := true
-		for _, term := range searchTerms {
-			if !strings.Contains(ghErr.Message, term) {
-				allFound = false
-				break
-			}
-		}
-		if allFound {
-			return true
-		}
-	}
-
-	// Check individual errors in the Errors array
-	for _, e := range ghErr.Errors {
-		allFound := true
-		for _, term := range searchTerms {
-			if !strings.Contains(e.Message, term) {
-				allFound = false
-				break
-			}
-		}
-		if allFound {
-			return true
-		}
-	}
-
-	return false
-}
-
 // ---- apply ----
 
-func applyChanges(ctx context.Context, c *gh.Client, changes []util.Change) error {
+func applyChanges(ctx context.Context, c provider.Provider, changes []util.Change) error {
 	return applyChangesWith(ctx, c, changes, defaultRegistry, ApplyOptions{})
 }
 
-func applyChangesWith(ctx context.Context, c *gh.Client, changes []util.Change, reg *HandlerRegistry, opts ApplyOptions) error {
+func applyChangesWith(ctx context.Context, c provider.Provider, changes []util.Change, reg *HandlerRegistry, opts ApplyOptions) error {
 	sort.SliceStable(changes, func(i, j int) bool {
 		return reg.Precedence(changes[i].Scope, changes[i].Action) <
 			reg.Precedence(changes[j].Scope, changes[j].Action)
@@ -1230,7 +1087,7 @@ func applyChangesWith(ctx context.Context, c *gh.Client, changes []util.Change, 
 		applied++
 		util.Infof("[%d/%d] %s:%s %s", applied, total, ch.Scope, ch.Action, ch.Target)
 
-		if err := gh.RespectRate(ctx, c.REST); err != nil {
+		if err := c.RespectRate(ctx); err != nil {
 			util.Warnf("rate limit check failed: %v", err)
 		}
 

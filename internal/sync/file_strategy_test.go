@@ -3,9 +3,8 @@ package sync
 import (
 	"testing"
 
-	"github.com/google/go-github/v93/github"
-
 	"github.com/DragonSecurity/gomgr/internal/config"
+	"github.com/DragonSecurity/gomgr/internal/provider"
 )
 
 func deciderFor(t *testing.T, org []config.RulesetConfig, perRepo map[string][]config.RulesetConfig, strategy string) *routeDecider {
@@ -14,9 +13,9 @@ func deciderFor(t *testing.T, org []config.RulesetConfig, perRepo map[string][]c
 	cfg.App.FileChanges.Strategy = strategy
 	cfg.Org.Rulesets = org
 
-	st := &State{Org: "myorg", ActualRepos: []*github.Repository{
-		{Name: new("infra"), DefaultBranch: new("main")},
-		{Name: new("legacy"), DefaultBranch: new("master")},
+	st := &State{Org: "myorg", ActualRepos: []*provider.Repo{
+		{Name: "infra", DefaultBranch: "main"},
+		{Name: "legacy", DefaultBranch: "master"},
 	}}
 	settings := map[string]repoSettings{}
 	for repo, rs := range perRepo {
