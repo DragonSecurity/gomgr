@@ -43,6 +43,11 @@ type RepoSettingsConfig struct {
 	SecretScanningPushProtection *bool `yaml:"secret_scanning_push_protection,omitempty"`
 	SecretScanningValidityChecks *bool `yaml:"secret_scanning_validity_checks,omitempty"`
 	DependabotSecurityUpdates    *bool `yaml:"dependabot_security_updates,omitempty"`
+
+	// ImmutableReleases locks every release published from then on: its assets
+	// cannot change and its tag cannot move. GitHub leaves earlier releases as
+	// they were. A workflow that uploads assets after publishing stops working.
+	ImmutableReleases *bool `yaml:"immutable_releases,omitempty"`
 }
 
 // MergedWith returns these settings overlaid on defaults: a field the override
@@ -65,6 +70,7 @@ func (r RepoSettingsConfig) MergedWith(defaults RepoSettingsConfig) RepoSettings
 		SecretScanningPushProtection: pick(r.SecretScanningPushProtection, defaults.SecretScanningPushProtection),
 		SecretScanningValidityChecks: pick(r.SecretScanningValidityChecks, defaults.SecretScanningValidityChecks),
 		DependabotSecurityUpdates:    pick(r.DependabotSecurityUpdates, defaults.DependabotSecurityUpdates),
+		ImmutableReleases:            pick(r.ImmutableReleases, defaults.ImmutableReleases),
 	}
 }
 
@@ -79,7 +85,8 @@ func (r RepoSettingsConfig) IsEmpty() bool {
 		r.SecretScanning == nil &&
 		r.SecretScanningPushProtection == nil &&
 		r.SecretScanningValidityChecks == nil &&
-		r.DependabotSecurityUpdates == nil
+		r.DependabotSecurityUpdates == nil &&
+		r.ImmutableReleases == nil
 }
 
 // Validate rejects a combination GitHub would refuse.

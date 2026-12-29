@@ -72,11 +72,15 @@ func RulesetPresets() map[string]RulesetConfig {
 		},
 
 		// Releases are immutable: a published tag cannot be moved or deleted.
+		// Blocking force pushes is not enough for that. Moving a tag to a
+		// descendant of the commit it names is a fast-forward, so only
+		// restricting updates keeps it where it is.
 		PresetTagProtection: {
 			Target:      RulesetTargetTag,
 			Enforcement: RulesetEnforcementActive,
 			Conditions:  &RulesetConditions{RefName: &RefNameCondition{Include: []string{refAll}}},
 			Rules: RulesetRules{
+				Update:         &UpdateRule{},
 				Deletion:       boolPtr(true),
 				NonFastForward: boolPtr(true),
 			},
