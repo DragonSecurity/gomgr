@@ -90,6 +90,7 @@ func buildDefaultRegistry() *HandlerRegistry {
 	r.Register(scopeRepoFile, util.ActionEnsure, precedenceRepoFileEnsure, HandlerFunc(applyRepoFileEnsure))
 	r.Register(scopeRepoFilePR, util.ActionEnsure, precedenceRepoFileEnsure, HandlerFunc(applyRepoFilePullRequest))
 	r.Register(scopeRepoSettings, util.ActionEnsure, precedenceRepoSettingsEnsure, HandlerFunc(applyRepoSettingsEnsure))
+	r.Register(scopeRepoImmutableReleases, util.ActionEnsure, precedenceRepoImmutableReleases, HandlerFunc(applyImmutableReleasesEnsure))
 	r.Register(scopeRepoTopics, util.ActionEnsure, precedenceRepoTopicsEnsure, HandlerFunc(applyRepoTopicsEnsure))
 	r.Register(scopeRepoUnarchive, util.ActionEnsure, precedenceRepoUnarchive, HandlerFunc(applyRepoArchiveEnsure))
 	r.Register(scopeRepoVisibility, util.ActionEnsure, precedenceRepoVisibility, HandlerFunc(applyRepoVisibilityEnsure))

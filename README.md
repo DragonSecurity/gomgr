@@ -515,6 +515,9 @@ repo_defaults:
 ```yaml
 # repos.yaml — one repository departing from it
 repos:
+  released-cli:
+    settings:
+      immutable_releases: true   # see below before making this a default
   vendored-mirror:
     settings:
       secret_scanning: false     # third-party history, all alerts are theirs
@@ -526,6 +529,14 @@ organization without GHAS is refused by the API. Push protection and validity
 checks are secret scanning features: gomgr refuses a config that asks for one
 while switching secret scanning off, and the dry run warns when a repository has
 secret scanning off and the configuration does not turn it on.
+
+`immutable_releases` locks each release published after it is turned on: its
+assets cannot change, and its tag cannot be moved or deleted while the release
+exists. Earlier releases stay as they were. Check how a repository publishes
+before turning it on, because a workflow that publishes first and uploads
+assets afterwards will fail; upload to a draft and then publish. If the
+organization enforces it, a repository asking for `false` gets a warning, since
+only the organization setting can change it.
 
 `advanced_security` and `code_security` are deliberately **not** settable. Those
 turn GHAS itself on, which is a billing decision rather than a hygiene one.
@@ -768,7 +779,7 @@ conditions and rules without restating them:
 | --- | --- |
 | `branch-protection` | Default branch: no deletion, no force-push, changes via a pull request with 1 approval, stale reviews dismissed, review threads resolved |
 | `strict-branch-protection` | The same, tightened: 2 approvals, code-owner review, last-push approval, linear history |
-| `tag-protection` | Tags cannot be moved or deleted |
+| `tag-protection` | Tags cannot be moved, forward included, or deleted. Exclude tags you move on purpose, such as `refs/tags/v1` |
 | `no-force-push` | Every branch is append-only. The minimum guard rail if you are not ready to require reviews |
 | `require-signed-commits` | Every commit on the default branch carries a verified signature |
 | `require-dco` | Commit messages must contain `Signed-off-by:`, enforced at the ref rather than by a pull-request check |
