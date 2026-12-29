@@ -40,6 +40,24 @@ Grab a binary from Releases and put it on your `$PATH`.
 gomgr version
 ```
 
+Releases after v0.9.2 are signed by the workflow that built them. To check one
+with the GitHub CLI, signed in to any account:
+```bash
+gh attestation verify gomgr_v0.10.0_linux_amd64.tar.gz \
+  --repo DragonSecurity/gomgr \
+  --signer-workflow DragonSecurity/gomgr/.github/workflows/release.yaml \
+  --source-ref refs/tags/v0.10.0
+```
+
+Or with [cosign](https://docs.sigstore.dev/cosign/), and no account, using
+`provenance.sigstore.json` from the same release:
+```bash
+cosign verify-blob-attestation gomgr_v0.10.0_linux_amd64.tar.gz \
+  --bundle provenance.sigstore.json --type slsaprovenance1 \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity https://github.com/DragonSecurity/gomgr/.github/workflows/release.yaml@refs/tags/v0.10.0
+```
+
 ### Option 2 — Build from source
 ```bash
 go build -trimpath -ldflags "-s -X github.com/DragonSecurity/gomgr/internal/version.stamped=$(git describe --tags --always --dirty)" -o gomgr .
