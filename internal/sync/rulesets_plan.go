@@ -12,12 +12,13 @@ import (
 
 	"github.com/DragonSecurity/gomgr/internal/config"
 	"github.com/DragonSecurity/gomgr/internal/gh"
+	"github.com/DragonSecurity/gomgr/internal/provider"
 	"github.com/DragonSecurity/gomgr/internal/util"
 )
 
 // planOrgRulesets reconciles org.yaml's `rulesets:` against the organization's
 // rulesets, and reports (or removes) any that the config does not declare.
-func planOrgRulesets(ctx context.Context, c *gh.Client, cfg *config.Root, st *State) ([]util.Change, []string, error) {
+func planOrgRulesets(ctx context.Context, p provider.Provider, cfg *config.Root, st *State) ([]util.Change, []string, error) {
 	var out []util.Change
 	var warnings []string
 	org := st.Org
@@ -27,12 +28,16 @@ func planOrgRulesets(ctx context.Context, c *gh.Client, cfg *config.Root, st *St
 		return nil, nil, nil
 	}
 
+	c, err := requireGitHub(p, featureRulesets)
+	if err != nil {
+		return nil, nil, err
+	}
 	existing, err := fetchOrgRulesets(ctx, c, org)
 	if err != nil {
 		// Enabling warn_unmanaged_rulesets should not be able to break a sync
 		// that declares no rulesets. When the config does declare them, the
 		// failure is the user's problem to see.
-		if len(cfg.Org.Rulesets) == 0 && (isNotFound(err) || isRulesetsUnavailable(err)) {
+		if len(cfg.Org.Rulesets) == 0 && (gh.IsNotFound(err) || isRulesetsUnavailable(err)) {
 			return nil, []string{fmt.Sprintf("Cannot read rulesets for %s (%v); skipping ruleset checks", org, err)}, nil
 		}
 		return nil, nil, err
@@ -70,7 +75,7 @@ func planOrgRulesets(ctx context.Context, c *gh.Client, cfg *config.Root, st *St
 // planRepoRulesets reconciles the `rulesets:` block on each managed repository.
 // Repositories that this run is about to create have nothing to compare
 // against, so their rulesets are planned as creates.
-func planRepoRulesets(ctx context.Context, c *gh.Client, cfg *config.Root, st *State) ([]util.Change, []string, error) {
+func planRepoRulesets(ctx context.Context, p provider.Provider, cfg *config.Root, st *State) ([]util.Change, []string, error) {
 	var out []util.Change
 	var warnings []string
 	org := st.Org
@@ -84,11 +89,14 @@ func planRepoRulesets(ctx context.Context, c *gh.Client, cfg *config.Root, st *S
 		return nil, nil, err
 	}
 
-	existingRepos := map[string]*github.Repository{}
+	existingRepos := map[string]*provider.Repo{}
 	for _, r := range st.ActualRepos {
-		existingRepos[strings.ToLower(r.GetName())] = r
+		existingRepos[strings.ToLower(r.Name)] = r
 	}
 
+	// Held until a repository actually needs it: a configuration that declares
+	// no rulesets has no business failing for want of them.
+	c, notGitHub := requireGitHub(p, featureRulesets)
 	lookup := newPlanLookup(c, st)
 
 	for _, repo := range sortedKeys(bySettings) {
@@ -96,6 +104,9 @@ func planRepoRulesets(ctx context.Context, c *gh.Client, cfg *config.Root, st *S
 		wantCleanup := cfg.App.DeleteUnmanagedRulesets || cfg.App.DryWarnings.WarnUnmanagedRulesets
 		if len(settings.rulesets) == 0 && !wantCleanup {
 			continue
+		}
+		if notGitHub != nil {
+			return nil, nil, notGitHub
 		}
 		st.DesiredRulesets += len(settings.rulesets)
 
@@ -143,16 +154,16 @@ func planRepoRulesets(ctx context.Context, c *gh.Client, cfg *config.Root, st *S
 // configuration asks for should not disappear quietly because it cannot be
 // installed — the failing apply is the honest record that it is not in place,
 // and this warning is what puts the reason in front of whoever approves it.
-func warnPushRulesetsOnPublicRepo(rulesets []config.RulesetConfig, current *github.Repository, desiredVisibility, where string) []string {
+func warnPushRulesetsOnPublicRepo(rulesets []config.RulesetConfig, current *provider.Repo, desiredVisibility, where string) []string {
 	// What the configuration asks for wins: a repository being made private on
 	// this same run can carry a push ruleset by the time it is created.
 	visibility := desiredVisibility
 	if visibility == "" && current != nil {
-		visibility = current.GetVisibility()
+		visibility = current.Visibility
 	}
 	// A fork is exempt: GitHub names the *source* repository in its refusal,
 	// and a fork inherits its network's push rules rather than holding them.
-	if visibility != visPublic || current.GetFork() {
+	if visibility != visPublic || (current != nil && current.Fork) {
 		return nil
 	}
 
@@ -359,7 +370,7 @@ func hasAppBypass(actors []config.BypassActorConfig) bool {
 // ruleset has to be fetched individually before it can be compared.
 func fetchOrgRulesets(ctx context.Context, c *gh.Client, org string) ([]*github.RepositoryRuleset, error) {
 	var summaries []*github.RepositoryRuleset
-	if err := paginate(func(opts *github.ListOptions) (*github.Response, error) {
+	if err := gh.Paginate(func(opts *github.ListOptions) (*github.Response, error) {
 		page, resp, err := c.REST.Organizations.ListAllRepositoryRulesets(ctx, org, opts)
 		if err != nil {
 			return nil, err
@@ -386,7 +397,7 @@ func fetchOrgRulesets(ctx context.Context, c *gh.Client, org string) ([]*github.
 func fetchRepoRulesets(ctx context.Context, c *gh.Client, org, repo string) ([]*github.RepositoryRuleset, error) {
 	var summaries []*github.RepositoryRuleset
 	listOpts := &github.RepositoryListRulesetsOptions{IncludesParents: new(false)}
-	if err := paginate(func(opts *github.ListOptions) (*github.Response, error) {
+	if err := gh.Paginate(func(opts *github.ListOptions) (*github.Response, error) {
 		listOpts.ListOptions = *opts
 		page, resp, err := c.REST.Repositories.GetAllRulesets(ctx, org, repo, listOpts)
 		if err != nil {
@@ -395,7 +406,7 @@ func fetchRepoRulesets(ctx context.Context, c *gh.Client, org, repo string) ([]*
 		summaries = append(summaries, page...)
 		return resp, nil
 	}); err != nil {
-		if isNotFound(err) || isRulesetsUnavailable(err) {
+		if gh.IsNotFound(err) || isRulesetsUnavailable(err) {
 			return nil, nil
 		}
 		return nil, fmt.Errorf("list rulesets for %s/%s: %w", org, repo, err)
@@ -408,7 +419,7 @@ func fetchRepoRulesets(ctx context.Context, c *gh.Client, org, repo string) ([]*
 			// A ruleset that lists at the repository but 404s when fetched
 			// without parents was inherited from the organization or the
 			// enterprise. It is not this scope's to read, let alone manage.
-			if isNotFound(err) {
+			if gh.IsNotFound(err) {
 				continue
 			}
 			return nil, fmt.Errorf("get ruleset %q on %s/%s (ID %d): %w", s.Name, org, repo, s.GetID(), err)

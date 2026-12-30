@@ -9,9 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/google/go-github/v93/github"
-
 	"github.com/DragonSecurity/gomgr/internal/config"
+	"github.com/DragonSecurity/gomgr/internal/provider"
 	"github.com/DragonSecurity/gomgr/internal/util"
 )
 
@@ -92,11 +91,11 @@ func TestPlanRepoCreation_HashAlgorithm(t *testing.T) {
 }
 
 func TestWarnHashAlgorithmMismatch(t *testing.T) {
-	existing := map[string]*github.Repository{
-		"match":    {Name: new("match")},
-		"mismatch": {Name: new("mismatch")},
-		"broken":   {Name: new("broken")},
-		"silent":   {Name: new("silent")},
+	existing := map[string]*provider.Repo{
+		"match":    {Name: "match"},
+		"mismatch": {Name: "mismatch"},
+		"broken":   {Name: "broken"},
+		"silent":   {Name: "silent"},
 	}
 	settings := map[string]repoSettings{
 		"match":    {hashAlgorithm: config.HashSHA256},

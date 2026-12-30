@@ -9,14 +9,14 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/DragonSecurity/gomgr/internal/gh"
+	"github.com/DragonSecurity/gomgr/internal/provider"
 	"github.com/DragonSecurity/gomgr/internal/util"
 )
 
 func TestHandlerRegistry_RegisterAndLookup(t *testing.T) {
 	r := NewHandlerRegistry()
 	want := errors.New("boom")
-	r.Register("team", "create", 10, HandlerFunc(func(context.Context, *gh.Client, util.Change) error {
+	r.Register("team", "create", 10, HandlerFunc(func(context.Context, provider.Provider, util.Change) error {
 		return want
 	}))
 
@@ -98,7 +98,7 @@ func TestDefaultRegistry_PrecedenceOrdering(t *testing.T) {
 	}
 }
 
-func noopHandler(context.Context, *gh.Client, util.Change) error { return nil }
+func noopHandler(context.Context, provider.Provider, util.Change) error { return nil }
 
 func TestApplyChangesWith_ContinueOnError(t *testing.T) {
 	// A test server so RespectRate's rate-limit lookup has somewhere to go; a
@@ -117,14 +117,14 @@ func TestApplyChangesWith_ContinueOnError(t *testing.T) {
 
 	newReg := func(okCount *int32) *HandlerRegistry {
 		r := NewHandlerRegistry()
-		r.Register("test", "first", 10, HandlerFunc(func(context.Context, *gh.Client, util.Change) error {
+		r.Register("test", "first", 10, HandlerFunc(func(context.Context, provider.Provider, util.Change) error {
 			return errors.New("boom-first")
 		}))
-		r.Register("test", "second", 20, HandlerFunc(func(context.Context, *gh.Client, util.Change) error {
+		r.Register("test", "second", 20, HandlerFunc(func(context.Context, provider.Provider, util.Change) error {
 			atomic.AddInt32(okCount, 1)
 			return nil
 		}))
-		r.Register("test", "third", 30, HandlerFunc(func(context.Context, *gh.Client, util.Change) error {
+		r.Register("test", "third", 30, HandlerFunc(func(context.Context, provider.Provider, util.Change) error {
 			return errors.New("boom-third")
 		}))
 		return r

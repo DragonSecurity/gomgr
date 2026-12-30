@@ -12,6 +12,7 @@ import (
 
 	"github.com/DragonSecurity/gomgr/internal/config"
 	"github.com/DragonSecurity/gomgr/internal/gh"
+	"github.com/DragonSecurity/gomgr/internal/provider"
 	"github.com/DragonSecurity/gomgr/internal/util"
 )
 
@@ -941,8 +942,8 @@ func TestPlanLookupTakesAppIDFromClient(t *testing.T) {
 
 func TestWarnPushRulesetsOnPublicRepo(t *testing.T) {
 	keys := []config.RulesetConfig{{Name: "no-committed-keys", Preset: config.PresetNoCommittedKeys}}
-	repo := func(visibility string, fork bool) *github.Repository {
-		return &github.Repository{Visibility: new(visibility), Fork: new(fork)}
+	repo := func(visibility string, fork bool) *provider.Repo {
+		return &provider.Repo{Visibility: visibility, Fork: fork}
 	}
 
 	t.Run("warns for a public repository", func(t *testing.T) {

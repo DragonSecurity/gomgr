@@ -8,7 +8,7 @@ import (
 	"github.com/google/go-github/v93/github"
 
 	"github.com/DragonSecurity/gomgr/internal/config"
-	"github.com/DragonSecurity/gomgr/internal/gh"
+	"github.com/DragonSecurity/gomgr/internal/provider"
 	"github.com/DragonSecurity/gomgr/internal/util"
 )
 
@@ -23,8 +23,12 @@ const (
 // neither reported by the repository nor accepted in an edit of it.
 type immutableReleasesFetcher func(ctx context.Context, org, repo string) (*github.RepoImmutableReleasesStatus, error)
 
-func newImmutableReleasesFetcher(c *gh.Client) immutableReleasesFetcher {
+func newImmutableReleasesFetcher(p provider.Provider) immutableReleasesFetcher {
 	return func(ctx context.Context, org, repo string) (*github.RepoImmutableReleasesStatus, error) {
+		c, err := requireGitHub(p, featureImmutableReleases)
+		if err != nil {
+			return nil, err
+		}
 		status, resp, err := c.REST.Repositories.AreImmutableReleasesEnabled(ctx, org, repo)
 		if resp != nil && resp.StatusCode == http.StatusNotFound {
 			// Documented as the answer for a repository that has it off.
@@ -40,7 +44,7 @@ func newImmutableReleasesFetcher(c *gh.Client) immutableReleasesFetcher {
 // planImmutableReleases emits a change for each managed repository whose
 // immutable releases setting differs from the one declared. A repository that
 // declares none costs no request.
-func planImmutableReleases(ctx context.Context, fetch immutableReleasesFetcher, cfg *config.Root, bySettings map[string]repoSettings, existingRepos map[string]*github.Repository) ([]util.Change, []string, error) {
+func planImmutableReleases(ctx context.Context, fetch immutableReleasesFetcher, cfg *config.Root, bySettings map[string]repoSettings, existingRepos map[string]*provider.Repo) ([]util.Change, []string, error) {
 	unarchiving := unarchivingThisRun(bySettings)
 	var out []util.Change
 	var warnings []string
@@ -54,10 +58,10 @@ func planImmutableReleases(ctx context.Context, fetch immutableReleasesFetcher, 
 		if !ok {
 			continue // created this run, and picked up by the next
 		}
-		if listed.GetArchived() && !unarchiving[key] {
+		if listed.Archived && !unarchiving[key] {
 			continue // planRepoSettings has already warned about it
 		}
-		repo := listed.GetName()
+		repo := listed.Name
 		status, err := fetch(ctx, cfg.App.Org, repo)
 		if err != nil {
 			return nil, nil, err
@@ -89,7 +93,7 @@ func planImmutableReleases(ctx context.Context, fetch immutableReleasesFetcher, 
 	return out, warnings, nil
 }
 
-func applyImmutableReleasesEnsure(ctx context.Context, c *gh.Client, ch util.Change) error {
+func applyImmutableReleasesEnsure(ctx context.Context, p provider.Provider, ch util.Change) error {
 	d, err := extractDetails(ch)
 	if err != nil {
 		return err
@@ -101,6 +105,10 @@ func applyImmutableReleasesEnsure(ctx context.Context, c *gh.Client, ch util.Cha
 		return fmt.Errorf("setting %s for %s/%s must be a bool, got %T", settingImmutableReleases, org, repo, d[settingImmutableReleases])
 	}
 
+	c, err := requireGitHub(p, featureImmutableReleases)
+	if err != nil {
+		return err
+	}
 	set := c.REST.Repositories.DisableImmutableReleases
 	if want {
 		set = c.REST.Repositories.EnableImmutableReleases
@@ -119,4 +127,13 @@ func applyImmutableReleasesEnsure(ctx context.Context, c *gh.Client, ch util.Cha
 			org, repo, settingImmutableReleases, have)
 	}
 	return nil
+}
+
+// known reads an optional flag. The second result is false when GitHub did not
+// report it at all, which is not the same as reporting it off.
+func known(ptr *bool) (bool, bool) {
+	if ptr == nil {
+		return false, false
+	}
+	return *ptr, true
 }

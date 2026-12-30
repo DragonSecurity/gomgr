@@ -8,9 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/google/go-github/v93/github"
-
 	"github.com/DragonSecurity/gomgr/internal/config"
+	"github.com/DragonSecurity/gomgr/internal/provider"
 	"github.com/DragonSecurity/gomgr/internal/util"
 )
 
@@ -123,7 +122,7 @@ func (w collabWorld) state() *State {
 		st.ManagedRepos[repo] = true
 	}
 	for _, slug := range w.teams {
-		st.ActualTeams = append(st.ActualTeams, &github.Team{Slug: new(slug)})
+		st.ActualTeams = append(st.ActualTeams, &provider.Team{Slug: slug})
 	}
 	return st
 }
@@ -340,27 +339,5 @@ func TestPlanCollaboratorsFollowsParentInheritance(t *testing.T) {
 	}
 	if changes, _ := runCollab(t, w, collabCfg(true), flat); len(changes) != 1 {
 		t.Fatalf("without the parent, dave is entitled to nothing on api: %+v", changes)
-	}
-}
-
-func TestCollaboratorPermissionPrefersRoleName(t *testing.T) {
-	u := &github.User{
-		RoleName:    new("write"),
-		Permissions: &github.RepositoryPermissions{Pull: new(true)},
-	}
-	if got := collaboratorPermission(u); got != permPush {
-		t.Errorf("role_name should win and normalize to push, got %q", got)
-	}
-}
-
-func TestCollaboratorPermissionFallsBackToPermissionBlock(t *testing.T) {
-	u := &github.User{Permissions: &github.RepositoryPermissions{
-		Pull: new(true), Push: new(true), Maintain: new(true),
-	}}
-	if got := collaboratorPermission(u); got != permMaintain {
-		t.Errorf("want maintain, got %q", got)
-	}
-	if got := collaboratorPermission(&github.User{}); got != "" {
-		t.Errorf("no permission information means no permission, got %q", got)
 	}
 }

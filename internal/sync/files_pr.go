@@ -4,12 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"strings"
 
-	"github.com/google/go-github/v93/github"
-
-	"github.com/DragonSecurity/gomgr/internal/gh"
+	"github.com/DragonSecurity/gomgr/internal/provider"
 	"github.com/DragonSecurity/gomgr/internal/util"
 )
 
@@ -30,7 +27,7 @@ const scopeRepoFilePR = "repo-file-pr"
 // merge behavior where it belongs — at repository creation, alongside
 // visibility — and asking GitHub to merge is what keeps sync unattended without
 // gomgr merging past a rule itself.
-func applyRepoFilePullRequest(ctx context.Context, c *gh.Client, ch util.Change) error {
+func applyRepoFilePullRequest(ctx context.Context, c provider.Provider, ch util.Change) error {
 	d, err := extractDetails(ch)
 	if err != nil {
 		return err
@@ -43,8 +40,8 @@ func applyRepoFilePullRequest(ctx context.Context, c *gh.Client, ch util.Change)
 	base := detailString(d, "branch")
 	head := detailString(d, "head_branch")
 
-	switch err := ensureHeadBranch(ctx, c, org, repo, base, head); {
-	case errors.Is(err, errRepositoryEmpty):
+	switch err := c.EnsureBranch(ctx, org, repo, base, head); {
+	case errors.Is(err, provider.ErrRepositoryEmpty):
 		// A repository with no commits has no branch to open a pull request
 		// against. The first write creates the default branch rather than
 		// advancing it, so a rule about how that branch may be advanced has
@@ -59,116 +56,56 @@ func applyRepoFilePullRequest(ctx context.Context, c *gh.Client, ch util.Change)
 		return err
 	}
 
-	pr, err := ensurePullRequest(ctx, c, org, repo, base, head, message)
+	title, body := splitCommitMessage(message)
+	pr, err := c.EnsurePullRequest(ctx, org, repo, provider.PullRequestSpec{
+		Base: base, Head: head, Title: title, Body: body,
+	})
 	if err != nil {
 		return err
 	}
 
 	if detailBool(d, "final") {
-		if err := enableAutoMerge(ctx, c, pr.GetNodeID()); err != nil {
+		if err := c.EnableAutoMerge(ctx, org, repo, pr); err != nil {
 			// Auto-merge is a repository setting and can also be refused when a
 			// branch has no required checks to wait for. Neither is a reason to
 			// fail the sync: the pull request exists and carries the change.
 			util.Warnf("%s/%s PR #%d: could not enable auto-merge (%v); the pull request is open and waiting",
-				org, repo, pr.GetNumber(), err)
+				org, repo, pr.Number, err)
 		}
 	}
-	util.Infof("%s/%s PR #%d: %s", org, repo, pr.GetNumber(), pr.GetHTMLURL())
-	return nil
-}
-
-// ensureHeadBranch creates the pull request's head branch from base when it is
-// not already there. An existing branch is left alone: it usually carries an
-// open pull request from an earlier run that this change should join.
-func ensureHeadBranch(ctx context.Context, c *gh.Client, org, repo, base, head string) error {
-	switch _, _, err := c.REST.Git.GetRef(ctx, org, repo, "refs/heads/"+head); {
-	case err == nil:
-		return nil
-	case isRepositoryEmpty(err):
-		return errRepositoryEmpty
-	case !isNotFound(err):
-		return fmt.Errorf("check branch %s on %s/%s: %w", head, org, repo, err)
-	}
-
-	baseRef, _, err := c.REST.Git.GetRef(ctx, org, repo, "refs/heads/"+base)
-	switch {
-	case isRepositoryEmpty(err):
-		return errRepositoryEmpty
-	case err != nil:
-		return fmt.Errorf("read branch %s on %s/%s: %w", base, org, repo, err)
-	}
-	_, _, err = c.REST.Git.CreateRef(ctx, org, repo, github.CreateRef{
-		Ref: "refs/heads/" + head,
-		SHA: baseRef.GetObject().GetSHA(),
-	})
-	if err != nil && !isRefAlreadyExists(err) {
-		return fmt.Errorf("create branch %s on %s/%s: %w", head, org, repo, err)
-	}
+	util.Infof("%s/%s PR #%d: %s", org, repo, pr.Number, pr.URL)
 	return nil
 }
 
 // writeFileOnBranch creates or updates the file on the head branch, and does
 // nothing when the branch already carries the wanted content — a sync that has
 // already pushed this change should not add an empty commit on the next run.
-func writeFileOnBranch(ctx context.Context, c *gh.Client, org, repo, path, branch, message string, content []byte) error {
-	file, _, resp, err := c.REST.Repositories.GetContents(ctx, org, repo, path,
-		&github.RepositoryContentGetOptions{Ref: branch})
-	if err != nil && (resp == nil || resp.StatusCode != http.StatusNotFound) {
+func writeFileOnBranch(ctx context.Context, c provider.Provider, org, repo, path, branch, message string, content []byte) error {
+	file, err := c.ReadFile(ctx, org, repo, path, branch)
+	if err != nil {
 		return fmt.Errorf("read %s/%s:%s on %s: %w", org, repo, path, branch, err)
 	}
 
-	opts := &github.RepositoryContentFileOptions{
-		Message: new(message),
-		Content: content,
-		Branch:  new(branch),
-	}
+	change := provider.FileChange{Path: path, Branch: branch, Message: message, Content: content}
 	if file == nil {
-		if _, _, err := c.REST.Repositories.CreateFile(ctx, org, repo, path, opts); err != nil {
+		if err := c.WriteFile(ctx, org, repo, change); err != nil {
 			return fmt.Errorf("create %s on %s/%s@%s: %w", path, org, repo, branch, err)
 		}
 		return nil
 	}
 
-	current, err := file.GetContent()
+	current, err := file.Content()
 	if err != nil {
 		return fmt.Errorf("decode %s on %s/%s@%s: %w", path, org, repo, branch, err)
 	}
 	if current == string(content) {
 		return nil
 	}
-	opts.SHA = new(file.GetSHA())
-	if _, _, err := c.REST.Repositories.UpdateFile(ctx, org, repo, path, opts); err != nil {
+	change.SHA = file.SHA
+	if err := c.WriteFile(ctx, org, repo, change); err != nil {
 		return fmt.Errorf("update %s on %s/%s@%s: %w", path, org, repo, branch, err)
 	}
 	return nil
-}
-
-// ensurePullRequest returns the open pull request from head into base, opening
-// one if there is not already one to add to.
-func ensurePullRequest(ctx context.Context, c *gh.Client, org, repo, base, head, message string) (*github.PullRequest, error) {
-	existing, _, err := c.REST.PullRequests.List(ctx, org, repo, &github.PullRequestListOptions{
-		State: "open",
-		Head:  org + ":" + head,
-		Base:  base,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("list pull requests on %s/%s: %w", org, repo, err)
-	}
-	if len(existing) > 0 {
-		return existing[0], nil
-	}
-
-	title, body := splitCommitMessage(message)
-	pr, _, err := c.REST.PullRequests.Create(ctx, org, repo, github.CreatePullRequest{
-		Title: new(title),
-		Head:  head,
-		Base:  base,
-		Body:  new(body),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("open pull request on %s/%s: %w", org, repo, err)
-	}
-	return pr, nil
 }
 
 // splitCommitMessage turns a commit message into a pull request title and body.
@@ -184,56 +121,4 @@ func splitCommitMessage(message string) (title, body string) {
 		return title, "Opened by gomgr to apply managed file content.\n"
 	}
 	return title, "Opened by gomgr to apply managed file content.\n\n" + strings.TrimSpace(rest) + "\n"
-}
-
-// fileChangeMergeMethod is how gomgr's own pull requests merge.
-//
-// Not configurable, and squash rather than a merge commit because gomgr
-// disables merge commits on the repositories it creates (applyRepoEnsure sets
-// AllowMergeCommit false). Offering a choice here would let a configuration ask
-// for a merge gomgr itself made impossible.
-const fileChangeMergeMethod = "SQUASH"
-
-// enableAutoMerge asks GitHub to merge the pull request once its required
-// checks pass. Auto-merge is only exposed through GraphQL.
-func enableAutoMerge(ctx context.Context, c *gh.Client, prNodeID string) error {
-	if prNodeID == "" {
-		return errors.New("pull request has no node ID")
-	}
-	const mutation = `
-mutation($pullRequestId: ID!, $mergeMethod: PullRequestMergeMethod!) {
-  enablePullRequestAutoMerge(input: {pullRequestId: $pullRequestId, mergeMethod: $mergeMethod}) {
-    clientMutationId
-  }
-}`
-	return c.DoGraphQL(ctx, mutation, map[string]any{
-		"pullRequestId": prNodeID,
-		"mergeMethod":   fileChangeMergeMethod,
-	}, nil)
-}
-
-// errRepositoryEmpty marks a repository with no commits, which the git refs
-// API reports as 409 rather than 404 because the refs namespace does not exist
-// at all rather than the one ref being absent.
-var errRepositoryEmpty = errors.New("repository is empty")
-
-// isRepositoryEmpty reports whether err is GitHub saying the repository has no
-// commits yet. A repository gomgr created moments earlier is exactly that.
-func isRepositoryEmpty(err error) bool {
-	var ghErr *github.ErrorResponse
-	if !errors.As(err, &ghErr) || ghErr.Response == nil {
-		return false
-	}
-	return ghErr.Response.StatusCode == http.StatusConflict &&
-		strings.Contains(strings.ToLower(ghErr.Message), "empty")
-}
-
-// isRefAlreadyExists reports whether err is GitHub refusing to create a ref
-// that another run created a moment ago.
-func isRefAlreadyExists(err error) bool {
-	var ghErr *github.ErrorResponse
-	if !errors.As(err, &ghErr) || ghErr.Response == nil {
-		return false
-	}
-	return containsErrorMessage(ghErr, errTermRefExists, errTermNameExists)
 }

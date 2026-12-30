@@ -4,10 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/google/go-github/v93/github"
-
 	"github.com/DragonSecurity/gomgr/internal/config"
-	"github.com/DragonSecurity/gomgr/internal/gh"
+	"github.com/DragonSecurity/gomgr/internal/provider"
 	"github.com/DragonSecurity/gomgr/internal/util"
 )
 
@@ -16,8 +14,8 @@ type State struct {
 	ManagedRepos map[string]bool
 
 	// Cached API results to avoid duplicate calls
-	ActualTeams []*github.Team
-	ActualRepos []*github.Repository
+	ActualTeams []*provider.Team
+	ActualRepos []*provider.Repo
 
 	// Current state from GitHub
 	CurrentTeams       int
@@ -51,12 +49,12 @@ type State struct {
 	teamRepos map[string]map[string]string
 
 	// defaultRepoPermission is the organization-wide baseline every member
-	// holds on every repository: permNone, read, write or admin. Empty until
+	// holds on every repository: none, read, write or admin. Empty until
 	// something asks for it.
 	defaultRepoPermission string
 }
 
-func BuildPlan(ctx context.Context, c *gh.Client, cfg *config.Root) (util.Plan, error) {
+func BuildPlan(ctx context.Context, c provider.Provider, cfg *config.Root) (util.Plan, error) {
 	st := &State{Org: cfg.App.Org}
 	var plan util.Plan
 
@@ -177,33 +175,18 @@ func BuildPlan(ctx context.Context, c *gh.Client, cfg *config.Root) (util.Plan, 
 
 // prefetchState fetches teams and repos from GitHub once, caching them in State
 // so that both planning and cleanup phases can reuse the data.
-func prefetchState(ctx context.Context, c *gh.Client, st *State) error {
-	if err := paginate(func(opts *github.ListOptions) (*github.Response, error) {
-		ts, resp, err := c.REST.Teams.ListTeams(ctx, st.Org, opts)
-		if err != nil {
-			return nil, err
-		}
-		st.ActualTeams = append(st.ActualTeams, ts...)
-		return resp, nil
-	}); err != nil {
+func prefetchState(ctx context.Context, c provider.Provider, st *State) error {
+	teams, err := c.ListTeams(ctx, st.Org)
+	if err != nil {
 		return fmt.Errorf("list teams: %w", err)
 	}
+	st.ActualTeams = teams
 
-	repoOpt := &github.RepositoryListByOrgOptions{
-		ListOptions: github.ListOptions{PerPage: defaultPerPage},
-		Type:        "all",
-	}
-	if err := paginate(func(opts *github.ListOptions) (*github.Response, error) {
-		repoOpt.ListOptions = *opts
-		repos, resp, err := c.REST.Repositories.ListByOrg(ctx, st.Org, repoOpt)
-		if err != nil {
-			return nil, err
-		}
-		st.ActualRepos = append(st.ActualRepos, repos...)
-		return resp, nil
-	}); err != nil {
+	repos, err := c.ListRepos(ctx, st.Org)
+	if err != nil {
 		return fmt.Errorf("list repos: %w", err)
 	}
+	st.ActualRepos = repos
 
 	return nil
 }
@@ -216,11 +199,11 @@ type ApplyOptions struct {
 	ContinueOnError bool
 }
 
-func Apply(ctx context.Context, c *gh.Client, plan util.Plan) error {
+func Apply(ctx context.Context, c provider.Provider, plan util.Plan) error {
 	return ApplyWithOptions(ctx, c, plan, ApplyOptions{})
 }
 
 // ApplyWithOptions applies the plan's changes using the given options.
-func ApplyWithOptions(ctx context.Context, c *gh.Client, plan util.Plan, opts ApplyOptions) error {
+func ApplyWithOptions(ctx context.Context, c provider.Provider, plan util.Plan, opts ApplyOptions) error {
 	return applyChangesWith(ctx, c, plan.Changes, defaultRegistry, opts)
 }

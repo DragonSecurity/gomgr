@@ -8,9 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/google/go-github/v93/github"
-
 	"github.com/DragonSecurity/gomgr/internal/config"
+	"github.com/DragonSecurity/gomgr/internal/provider"
 	"github.com/DragonSecurity/gomgr/internal/util"
 )
 
@@ -48,9 +47,9 @@ func TestPlanTeamsPlansAReParent(t *testing.T) {
 		config.TeamConfig{Name: "Platform", Slug: "platform"},
 		config.TeamConfig{Name: "Oncall", Slug: "oncall", Parents: []string{"platform"}},
 	)
-	st := &State{Org: "myorg", ActualTeams: []*github.Team{
-		{Slug: new("platform")},
-		{Slug: new("oncall")},
+	st := &State{Org: "myorg", ActualTeams: []*provider.Team{
+		{Slug: "platform"},
+		{Slug: "oncall"},
 	}}
 
 	changes, _, err := planTeams(context.Background(), nil, cfg, st)
@@ -69,8 +68,8 @@ func TestPlanTeamsPlansAReParent(t *testing.T) {
 // parent_team_id is to leave the nesting in place.
 func TestPlanTeamsPlansAnUnNesting(t *testing.T) {
 	cfg := hierarchyCfg(config.TeamConfig{Name: "Oncall", Slug: "oncall"})
-	st := &State{Org: "myorg", ActualTeams: []*github.Team{
-		{Slug: new("oncall"), Parent: &github.Team{Slug: new("platform")}},
+	st := &State{Org: "myorg", ActualTeams: []*provider.Team{
+		{Slug: "oncall", Parent: "platform"},
 	}}
 
 	changes, _, err := planTeams(context.Background(), nil, cfg, st)
@@ -92,8 +91,8 @@ func TestPlanTeamsPlansAnUnNesting(t *testing.T) {
 // Nesting that already matches is not a change.
 func TestPlanTeamsLeavesMatchingNestingAlone(t *testing.T) {
 	cfg := hierarchyCfg(config.TeamConfig{Name: "Oncall", Slug: "oncall", Parents: []string{"Platform"}})
-	st := &State{Org: "myorg", ActualTeams: []*github.Team{
-		{Slug: new("oncall"), Parent: &github.Team{Slug: new("platform")}},
+	st := &State{Org: "myorg", ActualTeams: []*provider.Team{
+		{Slug: "oncall", Parent: "platform"},
 	}}
 
 	changes, _, err := planTeams(context.Background(), nil, cfg, st)

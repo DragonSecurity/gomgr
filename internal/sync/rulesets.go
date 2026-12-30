@@ -72,10 +72,10 @@ func newPlanLookup(c *gh.Client, st *State) *refLookup {
 		repos: make(map[string]int64, len(st.ActualRepos)),
 	}
 	for _, t := range st.ActualTeams {
-		l.teams[strings.ToLower(t.GetSlug())] = t.GetID()
+		l.teams[strings.ToLower(t.Slug)] = t.ID
 	}
 	for _, r := range st.ActualRepos {
-		l.repos[strings.ToLower(r.GetName())] = r.GetID()
+		l.repos[strings.ToLower(r.Name)] = r.ID
 	}
 	return l
 }

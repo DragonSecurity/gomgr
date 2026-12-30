@@ -8,16 +8,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/google/go-github/v93/github"
-
 	"github.com/DragonSecurity/gomgr/internal/config"
+	"github.com/DragonSecurity/gomgr/internal/provider"
 	"github.com/DragonSecurity/gomgr/internal/util"
 )
 
 func boolPtr(b bool) *bool { return &b }
 
-func repoFixture(name string, archived bool) *github.Repository {
-	return &github.Repository{Name: new(name), Archived: new(archived)}
+func repoFixture(name string, archived bool) *provider.Repo {
+	return &provider.Repo{Name: name, Archived: archived}
 }
 
 // Omitting `archived:` and setting it to false are different instructions. An
@@ -25,7 +24,7 @@ func repoFixture(name string, archived bool) *github.Repository {
 func TestPlanRepoArchiveIgnoresRepositoriesThatSayNothing(t *testing.T) {
 	changes := planRepoArchive("myorg",
 		map[string]repoSettings{"attic": {permission: permAdmin}},
-		map[string]*github.Repository{"attic": repoFixture("attic", true)})
+		map[string]*provider.Repo{"attic": repoFixture("attic", true)})
 
 	if len(changes) != 0 {
 		t.Fatalf("an absent archived: key must not un-archive anything: %+v", changes)
@@ -35,7 +34,7 @@ func TestPlanRepoArchiveIgnoresRepositoriesThatSayNothing(t *testing.T) {
 func TestPlanRepoArchiveArchivesWhenDeclared(t *testing.T) {
 	changes := planRepoArchive("myorg",
 		map[string]repoSettings{"attic": {archived: boolPtr(true)}},
-		map[string]*github.Repository{"attic": repoFixture("Attic", false)})
+		map[string]*provider.Repo{"attic": repoFixture("Attic", false)})
 
 	if len(changes) != 1 {
 		t.Fatalf("expected one archive, got %+v", changes)
@@ -56,7 +55,7 @@ func TestPlanRepoArchiveArchivesWhenDeclared(t *testing.T) {
 func TestPlanRepoArchiveUnarchivesUnderItsOwnScope(t *testing.T) {
 	changes := planRepoArchive("myorg",
 		map[string]repoSettings{"attic": {archived: boolPtr(false)}},
-		map[string]*github.Repository{"attic": repoFixture("attic", true)})
+		map[string]*provider.Repo{"attic": repoFixture("attic", true)})
 
 	if len(changes) != 1 || changes[0].Scope != scopeRepoUnarchive {
 		t.Fatalf("expected a repo-unarchive change, got %+v", changes)
@@ -77,7 +76,7 @@ func TestPlanRepoArchiveIsANoOpWhenAlreadyInTheDeclaredState(t *testing.T) {
 			"a": {archived: boolPtr(true)},
 			"b": {archived: boolPtr(false)},
 		},
-		map[string]*github.Repository{
+		map[string]*provider.Repo{
 			"a": repoFixture("a", true),
 			"b": repoFixture("b", false),
 		})
@@ -92,14 +91,14 @@ func TestPlanRepoArchiveIsANoOpWhenAlreadyInTheDeclaredState(t *testing.T) {
 func TestPlanRepoArchiveHandlesARepositoryBeingCreated(t *testing.T) {
 	changes := planRepoArchive("myorg",
 		map[string]repoSettings{"new": {archived: boolPtr(true)}},
-		map[string]*github.Repository{})
+		map[string]*provider.Repo{})
 	if len(changes) != 1 {
 		t.Fatalf("expected the archive to be planned blind, got %+v", changes)
 	}
 
 	changes = planRepoArchive("myorg",
 		map[string]repoSettings{"new": {archived: boolPtr(false)}},
-		map[string]*github.Repository{})
+		map[string]*provider.Repo{})
 	if len(changes) != 0 {
 		t.Fatalf("a repository being created is already unarchived: %+v", changes)
 	}
@@ -117,7 +116,7 @@ func unmanagedState() *State {
 	return &State{
 		Org:          "myorg",
 		ManagedRepos: map[string]bool{"kept": true},
-		ActualRepos: []*github.Repository{
+		ActualRepos: []*provider.Repo{
 			repoFixture("kept", false),
 			repoFixture("Stray", false),
 			repoFixture("already-parked", true),
@@ -194,7 +193,7 @@ func TestDeleteWarnsAboutTheReversibleAlternative(t *testing.T) {
 
 func TestDeleteSaysNothingWhenThereIsNothingToDelete(t *testing.T) {
 	st := &State{Org: "myorg", ManagedRepos: map[string]bool{"kept": true},
-		ActualRepos: []*github.Repository{repoFixture("kept", false)}}
+		ActualRepos: []*provider.Repo{repoFixture("kept", false)}}
 
 	_, warnings, err := planRepoCleanups(archiveCfg(false, true), st)
 	if err != nil {

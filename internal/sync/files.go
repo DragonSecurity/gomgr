@@ -3,14 +3,11 @@ package sync
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"sort"
 	"strings"
 
-	"github.com/google/go-github/v93/github"
-
 	"github.com/DragonSecurity/gomgr/internal/config"
-	"github.com/DragonSecurity/gomgr/internal/gh"
+	"github.com/DragonSecurity/gomgr/internal/provider"
 	"github.com/DragonSecurity/gomgr/internal/templates"
 	"github.com/DragonSecurity/gomgr/internal/util"
 )
@@ -92,25 +89,21 @@ type fileProbe func(ctx context.Context, org, repo, path, branch string) (remote
 
 // newFileProbe returns a probe backed by the API, memoized per file so that a
 // repository referenced by several teams is only read once.
-func newFileProbe(c *gh.Client) fileProbe {
+func newFileProbe(c provider.Provider) fileProbe {
 	cache := map[string]remoteFile{}
 	return func(ctx context.Context, org, repo, path, branch string) (remoteFile, error) {
 		key := org + "/" + repo + "@" + branch + ":" + path
 		if hit, ok := cache[key]; ok {
 			return hit, nil
 		}
-		file, _, resp, err := c.REST.Repositories.GetContents(ctx, org, repo, path,
-			&github.RepositoryContentGetOptions{Ref: branch})
-		switch {
-		case err != nil && resp != nil && resp.StatusCode == http.StatusNotFound:
-			// Also covers a branch that does not exist yet.
-		case err != nil:
+		file, err := c.ReadFile(ctx, org, repo, path, branch)
+		if err != nil {
 			return remoteFile{}, fmt.Errorf("read %s/%s:%s: %w", org, repo, path, err)
 		}
 
 		out := remoteFile{}
 		if file != nil {
-			content, err := file.GetContent()
+			content, err := file.Content()
 			if err != nil {
 				return remoteFile{}, fmt.Errorf("decode %s/%s:%s: %w", org, repo, path, err)
 			}

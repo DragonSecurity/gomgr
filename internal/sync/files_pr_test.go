@@ -10,8 +10,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/google/go-github/v93/github"
-
 	"github.com/DragonSecurity/gomgr/internal/gh"
 	"github.com/DragonSecurity/gomgr/internal/util"
 )
@@ -319,26 +317,5 @@ func TestEmptyRepositoryFallsBackToADirectWrite(t *testing.T) {
 	}
 	if wroteTo != "main" {
 		t.Errorf("wrote to %q, want the base branch so the default branch is created", wroteTo)
-	}
-}
-
-func TestIsRepositoryEmpty(t *testing.T) {
-	empty := &github.ErrorResponse{
-		Response: &http.Response{StatusCode: http.StatusConflict},
-		Message:  "Git Repository is empty.",
-	}
-	if !isRepositoryEmpty(empty) {
-		t.Error("409 plus an empty-repository message is the case this exists for")
-	}
-	// A 409 that means something else must not be mistaken for it.
-	other := &github.ErrorResponse{
-		Response: &http.Response{StatusCode: http.StatusConflict},
-		Message:  "Repository rule violations found",
-	}
-	if isRepositoryEmpty(other) {
-		t.Error("a rule violation is a 409 too, and is not an empty repository")
-	}
-	if isRepositoryEmpty(nil) {
-		t.Error("no error is not an empty repository")
 	}
 }

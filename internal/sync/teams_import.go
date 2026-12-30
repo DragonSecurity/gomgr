@@ -2,16 +2,12 @@ package sync
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"net/http"
 	"sort"
 	"strings"
 
-	"github.com/google/go-github/v93/github"
-
 	"github.com/DragonSecurity/gomgr/internal/config"
-	"github.com/DragonSecurity/gomgr/internal/gh"
+	"github.com/DragonSecurity/gomgr/internal/provider"
 	"github.com/DragonSecurity/gomgr/internal/util"
 )
 
@@ -68,7 +64,7 @@ func (r *TeamImportResult) Total() int { return len(r.Teams) }
 // never under management before. Teams the configuration already declares are
 // left alone, on the same reasoning as the ruleset import: a declared team is
 // gomgr's to define, and overwriting it from the live state is backwards.
-func ImportTeams(ctx context.Context, c *gh.Client, cfg *config.Root) (*TeamImportResult, error) {
+func ImportTeams(ctx context.Context, c provider.Provider, cfg *config.Root) (*TeamImportResult, error) {
 	org := cfg.App.Org
 	result := &TeamImportResult{}
 
@@ -77,21 +73,14 @@ func ImportTeams(ctx context.Context, c *gh.Client, cfg *config.Root) (*TeamImpo
 		declared[strings.ToLower(t.ResolvedSlug())] = true
 	}
 
-	var actual []*github.Team
-	if err := paginate(func(opts *github.ListOptions) (*github.Response, error) {
-		teams, resp, err := c.REST.Teams.ListTeams(ctx, org, opts)
-		if err != nil {
-			return nil, err
-		}
-		actual = append(actual, teams...)
-		return resp, nil
-	}); err != nil {
+	actual, err := c.ListTeams(ctx, org)
+	if err != nil {
 		return nil, fmt.Errorf("list teams for %s: %w", org, err)
 	}
 
 	granted := map[string]bool{}
 	for _, team := range actual {
-		slug := team.GetSlug()
+		slug := team.Slug
 		repos, err := teamRepoPermissions(ctx, c, org, slug)
 		if err != nil {
 			return nil, err
@@ -136,8 +125,8 @@ func ImportTeams(ctx context.Context, c *gh.Client, cfg *config.Root) (*TeamImpo
 }
 
 // teamToConfig assembles one team's configuration from the API.
-func teamToConfig(ctx context.Context, c *gh.Client, org string, team *github.Team, repos map[string]string) (ImportedTeam, error) {
-	slug := team.GetSlug()
+func teamToConfig(ctx context.Context, c provider.Provider, org string, team *provider.Team, repos map[string]string) (ImportedTeam, error) {
+	slug := team.Slug
 
 	maintainers, err := teamMembers(ctx, c, org, slug, roleMaintainer)
 	if err != nil {
@@ -149,9 +138,9 @@ func teamToConfig(ctx context.Context, c *gh.Client, org string, team *github.Te
 	}
 
 	cfgTeam := config.TeamConfig{
-		Name:        team.GetName(),
-		Description: team.GetDescription(),
-		Privacy:     team.GetPrivacy(),
+		Name:        team.Name,
+		Description: team.Description,
+		Privacy:     team.Privacy,
 		Maintainers: maintainers,
 		Members:     members,
 	}
@@ -167,31 +156,14 @@ func teamToConfig(ctx context.Context, c *gh.Client, org string, team *github.Te
 		}
 	}
 
-	return ImportedTeam{Config: cfgTeam, Parent: team.GetParent().GetSlug()}, nil
+	return ImportedTeam{Config: cfgTeam, Parent: team.Parent}, nil
 }
 
 // teamMembers lists the logins holding a role on a team, sorted so that
 // re-importing produces the same file.
-func teamMembers(ctx context.Context, c *gh.Client, org, slug, role string) ([]string, error) {
-	var out []string
-	listOpts := &github.TeamListTeamMembersOptions{
-		Role:        role,
-		ListOptions: github.ListOptions{PerPage: defaultPerPage},
-	}
-	if err := paginate(func(opts *github.ListOptions) (*github.Response, error) {
-		listOpts.ListOptions = *opts
-		users, resp, err := c.REST.Teams.ListTeamMembersBySlug(ctx, org, slug, listOpts)
-		if err != nil {
-			if isNotFound(err) {
-				return &github.Response{}, nil
-			}
-			return nil, err
-		}
-		for _, u := range users {
-			out = append(out, u.GetLogin())
-		}
-		return resp, nil
-	}); err != nil {
+func teamMembers(ctx context.Context, c provider.Provider, org, slug, role string) ([]string, error) {
+	out, err := c.ListTeamMembers(ctx, org, slug, role)
+	if err != nil && !isNotFound(err) {
 		return nil, fmt.Errorf("list %ss of team %s: %w", role, slug, err)
 	}
 	sort.Strings(out)
@@ -199,61 +171,42 @@ func teamMembers(ctx context.Context, c *gh.Client, org, slug, role string) ([]s
 }
 
 // teamRepoPermissions maps repository name to the permission a team holds on it.
-func teamRepoPermissions(ctx context.Context, c *gh.Client, org, slug string) (map[string]string, error) {
-	out := map[string]string{}
-	if err := paginate(func(opts *github.ListOptions) (*github.Response, error) {
-		repos, resp, err := c.REST.Teams.ListTeamReposBySlug(ctx, org, slug, opts)
-		if err != nil {
-			var ghErr *github.ErrorResponse
-			if errors.As(err, &ghErr) && ghErr.Response != nil && ghErr.Response.StatusCode == http.StatusNotFound {
-				return &github.Response{}, nil
-			}
-			return nil, err
-		}
-		for _, repo := range repos {
-			if perm := extractRepoPerm(repo); perm != "" {
-				out[repo.GetName()] = perm
-			}
-		}
-		return resp, nil
-	}); err != nil {
+func teamRepoPermissions(ctx context.Context, c provider.Provider, org, slug string) (map[string]string, error) {
+	grants, err := c.ListTeamRepos(ctx, org, slug)
+	if err != nil && !isNotFound(err) {
 		return nil, fmt.Errorf("list repositories for team %s: %w", slug, err)
+	}
+	out := map[string]string{}
+	for _, g := range grants {
+		if g.Permission != "" {
+			out[g.Name] = g.Permission
+		}
 	}
 	return out, nil
 }
 
 // ungrantedRepos returns the organization's repositories that no team reaches.
-func ungrantedRepos(ctx context.Context, c *gh.Client, org string, granted, declared map[string]bool) ([]string, []string, error) {
+func ungrantedRepos(ctx context.Context, c provider.Provider, org string, granted, declared map[string]bool) ([]string, []string, error) {
 	lowered := make(map[string]bool, len(granted))
 	for repo := range granted {
 		lowered[strings.ToLower(repo)] = true
 	}
 
+	repos, err := c.ListRepos(ctx, org)
+	if err != nil {
+		return nil, nil, fmt.Errorf("list repos for %s: %w", org, err)
+	}
 	var out []string
 	var wouldDelete []string
-	repoOpt := &github.RepositoryListByOrgOptions{
-		ListOptions: github.ListOptions{PerPage: defaultPerPage},
-		Type:        "all",
-	}
-	if err := paginate(func(opts *github.ListOptions) (*github.Response, error) {
-		repoOpt.ListOptions = *opts
-		repos, resp, err := c.REST.Repositories.ListByOrg(ctx, org, repoOpt)
-		if err != nil {
-			return nil, err
+	for _, r := range repos {
+		key := strings.ToLower(r.Name)
+		if lowered[key] {
+			continue
 		}
-		for _, r := range repos {
-			key := strings.ToLower(r.GetName())
-			if lowered[key] {
-				continue
-			}
-			out = append(out, r.GetName())
-			if !declared[key] && !r.GetArchived() {
-				wouldDelete = append(wouldDelete, r.GetName())
-			}
+		out = append(out, r.Name)
+		if !declared[key] && !r.Archived {
+			wouldDelete = append(wouldDelete, r.Name)
 		}
-		return resp, nil
-	}); err != nil {
-		return nil, nil, fmt.Errorf("list repos for %s: %w", org, err)
 	}
 	sort.Strings(out)
 	sort.Strings(wouldDelete)

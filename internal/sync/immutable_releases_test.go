@@ -12,6 +12,7 @@ import (
 	"github.com/google/go-github/v93/github"
 
 	"github.com/DragonSecurity/gomgr/internal/config"
+	"github.com/DragonSecurity/gomgr/internal/provider"
 	"github.com/DragonSecurity/gomgr/internal/util"
 )
 
@@ -63,9 +64,9 @@ func TestPlanImmutableReleases(t *testing.T) {
 		"unwanted": declares(ptrTo(false)), "enforced": declares(ptrTo(false)), "silent": declares(ptrTo(true)),
 		"unmentioned": {}, "frozen": declares(ptrTo(true)), "brand-new": declares(ptrTo(true)),
 	}
-	existing := map[string]*github.Repository{}
+	existing := map[string]*provider.Repo{}
 	for name := range state {
-		existing[name] = &github.Repository{Name: new(name), Archived: new(name == "frozen")}
+		existing[name] = &provider.Repo{Name: name, Archived: name == "frozen"}
 	}
 
 	changes, warnings, err := planImmutableReleases(context.Background(), newImmutableReleasesFetcher(c), cfgWithDefaults(config.RepoSettingsConfig{}), bySettings, existing)
@@ -106,7 +107,7 @@ func TestPlanImmutableReleases(t *testing.T) {
 
 func TestImmutableReleasesOrgDefaultAndOverride(t *testing.T) {
 	server, _ := immutableServer(t, map[string]string{"plain": "off", "exempt": "off"}, false)
-	existing := map[string]*github.Repository{"plain": {Name: new("plain")}, "exempt": {Name: new("exempt")}}
+	existing := map[string]*provider.Repo{"plain": {Name: "plain"}, "exempt": {Name: "exempt"}}
 	changes, _, err := planImmutableReleases(context.Background(), newImmutableReleasesFetcher(newTestClient(t, server)),
 		cfgWithDefaults(config.RepoSettingsConfig{ImmutableReleases: ptrTo(true)}),
 		map[string]repoSettings{"plain": {}, "exempt": declares(ptrTo(false))}, existing)
@@ -119,7 +120,7 @@ func TestImmutableReleasesFailuresAreReported(t *testing.T) {
 	server, _ := immutableServer(t, map[string]string{"denied": "403", "stuck": "off"}, true)
 	c := newTestClient(t, server)
 	_, _, err := planImmutableReleases(context.Background(), newImmutableReleasesFetcher(c), cfgWithDefaults(config.RepoSettingsConfig{}),
-		map[string]repoSettings{"denied": declares(ptrTo(true))}, map[string]*github.Repository{"denied": {Name: new("denied")}})
+		map[string]repoSettings{"denied": declares(ptrTo(true))}, map[string]*provider.Repo{"denied": {Name: "denied"}})
 	if err == nil {
 		t.Error("a setting that cannot be read must not look settled")
 	}

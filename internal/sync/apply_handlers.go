@@ -4,13 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
-	"strings"
 	"time"
 
-	"github.com/google/go-github/v93/github"
-
-	"github.com/DragonSecurity/gomgr/internal/gh"
+	"github.com/DragonSecurity/gomgr/internal/provider"
 	"github.com/DragonSecurity/gomgr/internal/util"
 )
 
@@ -43,122 +39,83 @@ func detailBool(d map[string]any, key string) bool {
 	return false
 }
 
-func applyTeamCreate(ctx context.Context, c *gh.Client, ch util.Change) error {
+func applyTeamCreate(ctx context.Context, c provider.Provider, ch util.Change) error {
 	d, err := extractDetails(ch)
 	if err != nil {
 		return err
 	}
 	org := detailString(d, "org")
 	name := detailString(d, "name")
-	var privacyPtr, descPtr *string
-	if pv := detailString(d, "privacy"); pv != "" {
-		privacyPtr = new(pv)
-	}
-	if dv := detailString(d, "description"); dv != "" {
-		descPtr = new(dv)
-	}
-	newTeam := github.CreateTeamRequest{Name: name, Privacy: privacyPtr, Description: descPtr}
-	if nv := detailString(d, "notification_setting"); nv != "" {
-		newTeam.NotificationSetting = new(nv)
-	}
 	// The plan names the parent by slug, because at plan time the parent may
 	// not exist yet and so has no ID to name it by. hierarchyOrder guarantees
 	// it has been created by the time this runs.
-	if parent := detailString(d, "parent"); parent != "" {
-		id, err := parentTeamID(ctx, c, org, parent)
-		if err != nil {
-			return fmt.Errorf("create team %q: %w", name, err)
-		}
-		newTeam.ParentTeamID = new(id)
-	}
-	_, _, err = c.REST.Teams.CreateTeam(ctx, org, newTeam)
+	err = c.CreateTeam(ctx, org, provider.TeamSpec{
+		Name:                name,
+		Description:         detailString(d, "description"),
+		Privacy:             detailString(d, "privacy"),
+		NotificationSetting: detailString(d, "notification_setting"),
+		Parent:              detailString(d, "parent"),
+	})
 	if err != nil {
 		return fmt.Errorf("create team %q: %w", name, err)
 	}
 	return nil
 }
 
-// parentTeamID resolves a team slug to the numeric ID the team endpoints want
-// for a parent.
-func parentTeamID(ctx context.Context, c *gh.Client, org, slug string) (int64, error) {
-	team, _, err := c.REST.Teams.GetTeamBySlug(ctx, org, slug)
-	if err != nil {
-		return 0, fmt.Errorf("resolve parent team %q: %w", slug, err)
-	}
-	if team.GetID() == 0 {
-		return 0, fmt.Errorf("resolve parent team %q: GitHub returned no team ID", slug)
-	}
-	return team.GetID(), nil
-}
-
-func applyTeamUpdate(ctx context.Context, c *gh.Client, ch util.Change) error {
+func applyTeamUpdate(ctx context.Context, c provider.Provider, ch util.Change) error {
 	d, err := extractDetails(ch)
 	if err != nil {
 		return err
 	}
 	org := detailString(d, "org")
 	slug := detailString(d, "slug")
-	name := detailString(d, "name")
-	newTeam := github.UpdateTeamRequest{Name: new(name)}
+	patch := provider.TeamPatch{
+		Name:                detailString(d, "name"),
+		Privacy:             detailString(d, "privacy"),
+		NotificationSetting: detailString(d, "notification_setting"),
+		Parent:              detailString(d, "parent"),
+		RemoveParent:        detailBool(d, "remove_parent"),
+	}
 	// Presence of the key, not truthiness of the value. planTeams only includes
 	// "description" when it differs, so an empty one means "clear it" — and
 	// skipping it left the planner detecting a removal the apply never sent,
 	// re-planning the same change on every run while the description stayed.
 	if dv, ok := d["description"]; ok {
-		newTeam.Description = new(fmt.Sprint(dv))
+		patch.Description = new(fmt.Sprint(dv))
 	}
-	if pv := detailString(d, "privacy"); pv != "" {
-		newTeam.Privacy = new(pv)
-	}
-	if nv := detailString(d, "notification_setting"); nv != "" {
-		newTeam.NotificationSetting = new(nv)
-	}
-	// parent_team_id carries omitempty, so leaving it nil preserves whatever
-	// nesting the team already has. Clearing one takes RemoveParentTeam, whose
-	// marshaller sends an explicit null instead, which is why the planner
-	// distinguishes the two.
-	newTeam.RemoveParentTeam = detailBool(d, "remove_parent")
-	if parent := detailString(d, "parent"); parent != "" && !newTeam.RemoveParentTeam {
-		id, err := parentTeamID(ctx, c, org, parent)
-		if err != nil {
-			return fmt.Errorf("update team %q: %w", slug, err)
-		}
-		newTeam.ParentTeamID = new(id)
-	}
-	_, _, err = c.REST.Teams.UpdateTeamBySlug(ctx, org, slug, newTeam)
-	if err != nil {
+	if err := c.UpdateTeam(ctx, org, slug, patch); err != nil {
 		return fmt.Errorf("update team %q: %w", slug, err)
 	}
 	return nil
 }
 
-func applyTeamDelete(ctx context.Context, c *gh.Client, ch util.Change) error {
+func applyTeamDelete(ctx context.Context, c provider.Provider, ch util.Change) error {
 	d, err := extractDetails(ch)
 	if err != nil {
 		return err
 	}
 	org := detailString(d, "org")
 	slug := detailString(d, "slug")
-	_, err = c.REST.Teams.DeleteTeamBySlug(ctx, org, slug)
+	err = c.DeleteTeam(ctx, org, slug)
 	if err != nil {
 		return fmt.Errorf("delete team %q in org %q: %w", slug, org, err)
 	}
 	return nil
 }
 
-func applyTeamMemberEnsure(ctx context.Context, c *gh.Client, ch util.Change) error {
+func applyTeamMemberEnsure(ctx context.Context, c provider.Provider, ch util.Change) error {
 	d, ok := ch.Details.(teamMemberChange)
 	if !ok {
 		return fmt.Errorf("invalid details for team-member:ensure: expected teamMemberChange, got %T", ch.Details)
 	}
-	_, _, err := c.REST.Teams.AddTeamMembershipBySlug(ctx, d.Org, d.Slug, d.User, github.AddTeamMembershipRequest{Role: optionalString(d.Role)})
+	err := c.EnsureTeamMember(ctx, d.Org, d.Slug, d.User, d.Role)
 	if err != nil {
 		return fmt.Errorf("add %q as %q to %q in org %q: %w", d.User, d.Role, d.Slug, d.Org, err)
 	}
 	return nil
 }
 
-func applyRepoEnsure(ctx context.Context, c *gh.Client, ch util.Change) error {
+func applyRepoEnsure(ctx context.Context, c provider.Provider, ch util.Change) error {
 	d, err := extractDetails(ch)
 	if err != nil {
 		return err
@@ -190,33 +147,31 @@ func applyRepoEnsure(ctx context.Context, c *gh.Client, ch util.Change) error {
 	if templateRef := detailString(d, "from"); templateRef != "" {
 		templateOrg, templateRepo := parseTemplateRef(templateRef, org)
 
-		_, _, err := c.REST.Repositories.CreateFromTemplate(ctx, templateOrg, templateRepo, github.TemplateRepoRequest{
+		err := c.CreateRepoFromTemplate(ctx, org, templateOrg, templateRepo, provider.RepoSpec{
 			Name:    name,
-			Owner:   new(org),
-			Private: new(private),
+			Private: private,
 		})
 		if err != nil {
-			if !isRepoAlreadyExists(err) {
+			if !errors.Is(err, provider.ErrAlreadyExists) {
 				return fmt.Errorf("create repo %s/%s from template %s/%s: %w", org, name, templateOrg, templateRepo, err)
 			}
 			// already exists race — ignore
 		}
 	} else {
-		repo := github.CreateRepositoryRequest{
-			Name:                name,
-			Private:             new(private),
-			IsTemplate:          new(isTemplate),
-			AllowAutoMerge:      new(true),
-			AllowMergeCommit:    new(false),
-			DeleteBranchOnMerge: new(true),
-			HasIssues:           new(true),
-		}
-		if visibility != "" {
-			repo.Visibility = new(visibility)
-		}
-		err := createOrgRepo(ctx, c, org, repo, detailString(d, "hash_algorithm"))
+		err := c.CreateRepo(ctx, org, provider.RepoSpec{
+			Name:          name,
+			Private:       private,
+			Template:      isTemplate,
+			Visibility:    visibility,
+			HashAlgorithm: detailString(d, "hash_algorithm"),
+			Settings: map[string]bool{
+				provider.SettingAllowAutoMerge:      true,
+				provider.SettingAllowMergeCommit:    false,
+				provider.SettingDeleteBranchOnMerge: true,
+			},
+		})
 		if err != nil {
-			if !isRepoAlreadyExists(err) {
+			if !errors.Is(err, provider.ErrAlreadyExists) {
 				return fmt.Errorf("create repo %s/%s: %w", org, name, err)
 			}
 			// already exists race — ignore
@@ -239,7 +194,7 @@ var teamRepoGrantRetryDelays = []time.Duration{
 	4 * time.Second,
 }
 
-func applyTeamRepoGrant(ctx context.Context, c *gh.Client, ch util.Change) error {
+func applyTeamRepoGrant(ctx context.Context, c provider.Provider, ch util.Change) error {
 	d, err := extractDetails(ch)
 	if err != nil {
 		return err
@@ -247,11 +202,11 @@ func applyTeamRepoGrant(ctx context.Context, c *gh.Client, ch util.Change) error
 	org := detailString(d, "org")
 	slug := detailString(d, "slug")
 	repo := detailString(d, "repo")
-	perm := normalizePermission(detailString(d, "permission"))
+	perm := provider.NormalizePermission(detailString(d, "permission"))
 
 	attempts := len(teamRepoGrantRetryDelays) + 1
 	for attempt := 0; attempt < attempts; attempt++ {
-		_, err = c.REST.Teams.AddTeamRepoBySlug(ctx, org, slug, org, repo, github.AddTeamRepoRequest{Permission: optionalString(perm)})
+		err = c.GrantTeamRepo(ctx, org, slug, repo, perm)
 		if err == nil {
 			return nil
 		}
@@ -270,27 +225,10 @@ func applyTeamRepoGrant(ctx context.Context, c *gh.Client, ch util.Change) error
 	return fmt.Errorf("grant %q on %s/%s to %q: %w", perm, org, repo, slug, err)
 }
 
-// isNotFound reports whether err is a GitHub 404 response.
-func isNotFound(err error) bool {
-	var ghErr *github.ErrorResponse
-	return errors.As(err, &ghErr) && ghErr.Response != nil && ghErr.Response.StatusCode == http.StatusNotFound
-}
+// isNotFound reports whether err says the thing asked for does not exist.
+func isNotFound(err error) bool { return errors.Is(err, provider.ErrNotFound) }
 
-// isRepoAlreadyExists reports whether err is a GitHub 422 indicating the
-// repository name is already taken. GitHub returns 422 for many other create
-// failures too (invalid name, org policy, disabled repo creation), so we must
-// match on the message rather than swallowing every 422 — otherwise a genuine
-// create failure is reported as success and later repo-scoped changes fail with
-// a confusing 404 against a repo that was never created.
-func isRepoAlreadyExists(err error) bool {
-	var ghErr *github.ErrorResponse
-	if !errors.As(err, &ghErr) || ghErr.Response == nil || ghErr.Response.StatusCode != http.StatusUnprocessableEntity {
-		return false
-	}
-	return containsErrorMessage(ghErr, errTermNameExists)
-}
-
-func applyRepoFileEnsure(ctx context.Context, c *gh.Client, ch util.Change) error {
+func applyRepoFileEnsure(ctx context.Context, c provider.Provider, ch util.Change) error {
 	d, err := extractDetails(ch)
 	if err != nil {
 		return err
@@ -302,57 +240,38 @@ func applyRepoFileEnsure(ctx context.Context, c *gh.Client, ch util.Change) erro
 	message := detailString(d, "message")
 	branch := detailString(d, "branch")
 	reconcile := detailBool(d, "reconcile")
-	file, _, resp, err := c.REST.Repositories.GetContents(ctx, org, repo, path, &github.RepositoryContentGetOptions{Ref: branch})
-	if err != nil && (resp == nil || resp.StatusCode != http.StatusNotFound) {
+	file, err := c.ReadFile(ctx, org, repo, path, branch)
+	if err != nil {
 		return fmt.Errorf("check %s/%s:%s: %w", org, repo, path, err)
 	}
+	change := provider.FileChange{Path: path, Branch: branch, Message: message, Content: content}
 	if file == nil {
-		_, _, err := c.REST.Repositories.CreateFile(ctx, org, repo, path, &github.RepositoryContentFileOptions{
-			Message: new(message),
-			Content: content,
-			Branch:  new(branch),
-		})
-		if err != nil {
-			// Handle race condition: If repository was created from template,
-			// files may exist even though GetContents returned nil.
-			var ghErr *github.ErrorResponse
-			if errors.As(err, &ghErr) && ghErr.Response != nil {
-				isRaceCondition := (ghErr.Response.StatusCode == 422 && containsErrorMessage(ghErr, errTermSHA, errTermSHANotSupplied)) ||
-					(ghErr.Response.StatusCode == 409 && containsErrorMessage(ghErr, errTermRefExists))
-
-				if !isRaceCondition {
-					return fmt.Errorf("create file %s in %s/%s: %w", path, org, repo, err)
-				}
-				// File already exists (likely from template), which is what we want - skip error
-			} else {
-				return fmt.Errorf("create file %s in %s/%s: %w", path, org, repo, err)
-			}
+		// A repository created from a template can already have the file even
+		// though the read did not show it, which is what we want.
+		err := c.WriteFile(ctx, org, repo, change)
+		if err != nil && !errors.Is(err, provider.ErrAlreadyExists) {
+			return fmt.Errorf("create file %s in %s/%s: %w", path, org, repo, err)
 		}
 		return nil
 	}
 	if !reconcile {
 		return nil
 	}
-	current, err := file.GetContent()
+	current, err := file.Content()
 	if err != nil {
 		return fmt.Errorf("decode existing %s in %s/%s: %w", path, org, repo, err)
 	}
 	if current == string(content) {
 		return nil
 	}
-	_, _, err = c.REST.Repositories.UpdateFile(ctx, org, repo, path, &github.RepositoryContentFileOptions{
-		Message: new(message),
-		Content: content,
-		Branch:  new(branch),
-		SHA:     new(file.GetSHA()),
-	})
-	if err != nil {
+	change.SHA = file.SHA
+	if err := c.WriteFile(ctx, org, repo, change); err != nil {
 		return fmt.Errorf("update file %s in %s/%s: %w", path, org, repo, err)
 	}
 	return nil
 }
 
-func applyRepoFileDelete(ctx context.Context, c *gh.Client, ch util.Change) error {
+func applyRepoFileDelete(ctx context.Context, c provider.Provider, ch util.Change) error {
 	d, err := extractDetails(ch)
 	if err != nil {
 		return err
@@ -362,17 +281,15 @@ func applyRepoFileDelete(ctx context.Context, c *gh.Client, ch util.Change) erro
 	path := detailString(d, "path")
 	message := detailString(d, "message")
 	branch := detailString(d, "branch")
-	file, _, resp, err := c.REST.Repositories.GetContents(ctx, org, repo, path, &github.RepositoryContentGetOptions{Ref: branch})
-	if err != nil && (resp == nil || resp.StatusCode != http.StatusNotFound) {
+	file, err := c.ReadFile(ctx, org, repo, path, branch)
+	if err != nil {
 		return fmt.Errorf("check %s/%s:%s: %w", org, repo, path, err)
 	}
 	if file == nil {
 		return nil
 	}
-	_, _, err = c.REST.Repositories.DeleteFile(ctx, org, repo, path, &github.RepositoryContentFileOptions{
-		Message: new(message),
-		Branch:  new(branch),
-		SHA:     new(file.GetSHA()),
+	err = c.DeleteFile(ctx, org, repo, provider.FileChange{
+		Path: path, Branch: branch, Message: message, SHA: file.SHA,
 	})
 	if err != nil {
 		return fmt.Errorf("delete file %s in %s/%s: %w", path, org, repo, err)
@@ -380,7 +297,7 @@ func applyRepoFileDelete(ctx context.Context, c *gh.Client, ch util.Change) erro
 	return nil
 }
 
-func applyRepoTopicsEnsure(ctx context.Context, c *gh.Client, ch util.Change) error {
+func applyRepoTopicsEnsure(ctx context.Context, c provider.Provider, ch util.Change) error {
 	d, err := extractDetails(ch)
 	if err != nil {
 		return err
@@ -405,14 +322,14 @@ func applyRepoTopicsEnsure(ctx context.Context, c *gh.Client, ch util.Change) er
 		}
 	}
 
-	_, _, err = c.REST.Repositories.ReplaceAllTopics(ctx, org, repo, topicsRaw)
+	err = c.SetTopics(ctx, org, repo, topicsRaw)
 	if err != nil {
 		return fmt.Errorf("set topics on %s/%s: %w", org, repo, err)
 	}
 	return nil
 }
 
-func applyRepoTemplateEnsure(ctx context.Context, c *gh.Client, ch util.Change) error {
+func applyRepoTemplateEnsure(ctx context.Context, c provider.Provider, ch util.Change) error {
 	d, err := extractDetails(ch)
 	if err != nil {
 		return err
@@ -420,16 +337,14 @@ func applyRepoTemplateEnsure(ctx context.Context, c *gh.Client, ch util.Change) 
 	org := detailString(d, "org")
 	repo := detailString(d, "repo")
 
-	_, _, err = c.REST.Repositories.Edit(ctx, org, repo, &github.Repository{
-		IsTemplate: new(true),
-	})
+	_, err = c.UpdateRepo(ctx, org, repo, provider.RepoPatch{Template: new(true)})
 	if err != nil {
 		return fmt.Errorf("mark repo %s/%s as template: %w", org, repo, err)
 	}
 	return nil
 }
 
-func applyRepoPinEnsure(_ context.Context, _ *gh.Client, ch util.Change) error {
+func applyRepoPinEnsure(_ context.Context, _ provider.Provider, ch util.Change) error {
 	d, err := extractDetails(ch)
 	if err != nil {
 		return err
@@ -441,14 +356,14 @@ func applyRepoPinEnsure(_ context.Context, _ *gh.Client, ch util.Change) error {
 	return nil
 }
 
-func applyRepoDelete(ctx context.Context, c *gh.Client, ch util.Change) error {
+func applyRepoDelete(ctx context.Context, c provider.Provider, ch util.Change) error {
 	d, err := extractDetails(ch)
 	if err != nil {
 		return err
 	}
 	org := detailString(d, "org")
 	repo := detailString(d, "repo")
-	_, err = c.REST.Repositories.Delete(ctx, org, repo)
+	err = c.DeleteRepo(ctx, org, repo)
 	if err != nil {
 		return fmt.Errorf("delete repo %q in org %q: %w", repo, org, err)
 	}
@@ -458,16 +373,14 @@ func applyRepoDelete(ctx context.Context, c *gh.Client, ch util.Change) error {
 // applyOrgOwnerEnsure promotes a login to organization owner. The same endpoint
 // invites someone who is not yet a member, which is what makes an owner list
 // usable to bootstrap an org rather than only to describe one.
-func applyOrgOwnerEnsure(ctx context.Context, c *gh.Client, ch util.Change) error {
+func applyOrgOwnerEnsure(ctx context.Context, c provider.Provider, ch util.Change) error {
 	d, err := extractDetails(ch)
 	if err != nil {
 		return err
 	}
 	org := detailString(d, "org")
 	user := detailString(d, "user")
-	_, _, err = c.REST.Organizations.EditOrgMembership(ctx, user, org, &github.Membership{
-		Role: new(orgRoleAdmin),
-	})
+	err = c.SetOrgRole(ctx, org, user, provider.OrgRoleAdmin)
 	if err != nil {
 		return fmt.Errorf("make %q an owner of org %q: %w", user, org, err)
 	}
@@ -478,16 +391,14 @@ func applyOrgOwnerEnsure(ctx context.Context, c *gh.Client, ch util.Change) erro
 // from the organization: losing admin and losing the account's access are
 // different decisions, and RemoveMembersWithoutTeam is where the second one is
 // made.
-func applyOrgOwnerRemove(ctx context.Context, c *gh.Client, ch util.Change) error {
+func applyOrgOwnerRemove(ctx context.Context, c provider.Provider, ch util.Change) error {
 	d, err := extractDetails(ch)
 	if err != nil {
 		return err
 	}
 	org := detailString(d, "org")
 	user := detailString(d, "user")
-	_, _, err = c.REST.Organizations.EditOrgMembership(ctx, user, org, &github.Membership{
-		Role: new(orgRoleMember),
-	})
+	err = c.SetOrgRole(ctx, org, user, provider.OrgRoleMember)
 	if err != nil {
 		return fmt.Errorf("demote owner %q of org %q to member: %w", user, org, err)
 	}
@@ -497,7 +408,7 @@ func applyOrgOwnerRemove(ctx context.Context, c *gh.Client, ch util.Change) erro
 // applyRepoCollaboratorRemove revokes one direct grant on one repository. Team
 // membership and the organization's default repository permission are unaffected
 // — this removes only the grant that was attached to the person by hand.
-func applyRepoCollaboratorRemove(ctx context.Context, c *gh.Client, ch util.Change) error {
+func applyRepoCollaboratorRemove(ctx context.Context, c provider.Provider, ch util.Change) error {
 	d, err := extractDetails(ch)
 	if err != nil {
 		return err
@@ -505,50 +416,23 @@ func applyRepoCollaboratorRemove(ctx context.Context, c *gh.Client, ch util.Chan
 	org := detailString(d, "org")
 	repo := detailString(d, "repo")
 	user := detailString(d, "user")
-	_, err = c.REST.Repositories.RemoveCollaborator(ctx, org, repo, user)
+	err = c.RemoveCollaborator(ctx, org, repo, user)
 	if err != nil {
 		return fmt.Errorf("revoke direct access of %q on %s/%s: %w", user, org, repo, err)
 	}
 	return nil
 }
 
-func applyOrgMemberRemove(ctx context.Context, c *gh.Client, ch util.Change) error {
+func applyOrgMemberRemove(ctx context.Context, c provider.Provider, ch util.Change) error {
 	d, err := extractDetails(ch)
 	if err != nil {
 		return err
 	}
 	org := detailString(d, "org")
 	user := detailString(d, "user")
-	_, err = c.REST.Organizations.RemoveOrgMembership(ctx, user, org)
+	err = c.RemoveOrgMember(ctx, org, user)
 	if err != nil {
 		return fmt.Errorf("remove member %q from org %q: %w", user, org, err)
 	}
 	return nil
-}
-
-func normalizePermission(p string) string {
-	switch strings.ToLower(p) {
-	case permRead, permPull:
-		return permPull
-	case permTriage:
-		return permTriage
-	case "write", permPush:
-		return permPush
-	case permMaintain:
-		return permMaintain
-	case permAdmin:
-		return permAdmin
-	default:
-		return p
-	}
-}
-
-// optionalString is nil for "", so a value the configuration left unset is
-// omitted from a go-github request rather than sent as an empty string — what
-// the value-typed option fields before go-github v93 did through omitempty.
-func optionalString(s string) *string {
-	if s == "" {
-		return nil
-	}
-	return &s
 }
