@@ -12,6 +12,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/google/go-github/v93/github"
+
 	"github.com/DragonSecurity/gomgr/internal/config"
 	"github.com/DragonSecurity/gomgr/internal/provider"
 	"github.com/DragonSecurity/gomgr/internal/util"
@@ -430,8 +432,18 @@ func TestEveryRepoSettingIsWiredUp(t *testing.T) {
 					break
 				}
 			}
+			// immutable_releases has an endpoint, and so a planner, of its own.
+			off := func(context.Context, string, string) (*github.RepoImmutableReleasesStatus, error) {
+				return &github.RepoImmutableReleasesStatus{Enabled: new(false)}, nil
+			}
+			changes, _, err := planImmutableReleases(context.Background(), off, cfgWithDefaults(only),
+				map[string]repoSettings{"r": {}}, map[string]*provider.Repo{"r": {Name: "r"}})
+			if err != nil {
+				t.Fatalf("plan: %v", err)
+			}
+			wired = wired || len(changes) > 0
 			if !wired {
-				t.Error("no settingField reconciles this; it would be accepted in config and never applied")
+				t.Error("nothing reconciles this; it would be accepted in config and never applied")
 			}
 		})
 	}

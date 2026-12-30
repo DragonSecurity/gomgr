@@ -40,6 +40,24 @@ Grab a binary from Releases and put it on your `$PATH`.
 gomgr version
 ```
 
+Releases after v0.9.2 are signed by the workflow that built them. To check one
+with the GitHub CLI, signed in to any account:
+```bash
+gh attestation verify gomgr_v0.10.0_linux_amd64.tar.gz \
+  --repo DragonSecurity/gomgr \
+  --signer-workflow DragonSecurity/gomgr/.github/workflows/release.yaml \
+  --source-ref refs/tags/v0.10.0
+```
+
+Or with [cosign](https://docs.sigstore.dev/cosign/), and no account, using
+`provenance.sigstore.json` from the same release:
+```bash
+cosign verify-blob-attestation gomgr_v0.10.0_linux_amd64.tar.gz \
+  --bundle provenance.sigstore.json --type slsaprovenance1 \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity https://github.com/DragonSecurity/gomgr/.github/workflows/release.yaml@refs/tags/v0.10.0
+```
+
 ### Option 2 — Build from source
 ```bash
 go build -trimpath -ldflags "-s -X github.com/DragonSecurity/gomgr/internal/version.stamped=$(git describe --tags --always --dirty)" -o gomgr .
@@ -515,6 +533,9 @@ repo_defaults:
 ```yaml
 # repos.yaml — one repository departing from it
 repos:
+  released-cli:
+    settings:
+      immutable_releases: true   # see below before making this a default
   vendored-mirror:
     settings:
       secret_scanning: false     # third-party history, all alerts are theirs
@@ -526,6 +547,14 @@ organization without GHAS is refused by the API. Push protection and validity
 checks are secret scanning features: gomgr refuses a config that asks for one
 while switching secret scanning off, and the dry run warns when a repository has
 secret scanning off and the configuration does not turn it on.
+
+`immutable_releases` locks each release published after it is turned on: its
+assets cannot change, and its tag cannot be moved or deleted while the release
+exists. Earlier releases stay as they were. Check how a repository publishes
+before turning it on, because a workflow that publishes first and uploads
+assets afterwards will fail; upload to a draft and then publish. If the
+organization enforces it, a repository asking for `false` gets a warning, since
+only the organization setting can change it.
 
 `advanced_security` and `code_security` are deliberately **not** settable. Those
 turn GHAS itself on, which is a billing decision rather than a hygiene one.
@@ -768,7 +797,7 @@ conditions and rules without restating them:
 | --- | --- |
 | `branch-protection` | Default branch: no deletion, no force-push, changes via a pull request with 1 approval, stale reviews dismissed, review threads resolved |
 | `strict-branch-protection` | The same, tightened: 2 approvals, code-owner review, last-push approval, linear history |
-| `tag-protection` | Tags cannot be moved or deleted |
+| `tag-protection` | Tags cannot be moved, forward included, or deleted. Exclude tags you move on purpose, such as `refs/tags/v1` |
 | `no-force-push` | Every branch is append-only. The minimum guard rail if you are not ready to require reviews |
 | `require-signed-commits` | Every commit on the default branch carries a verified signature |
 | `require-dco` | Commit messages must contain `Signed-off-by:`, enforced at the ref rather than by a pull-request check |

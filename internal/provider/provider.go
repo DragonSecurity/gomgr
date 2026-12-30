@@ -13,8 +13,9 @@
 //     read before the failure comes back alongside the error.
 //
 // Features only one forge has are deliberately not here. Organization and
-// repository rulesets and custom repository roles are GitHub's, and
-// internal/sync asks for the GitHub client by name when it needs them.
+// repository rulesets, custom repository roles and immutable releases are
+// GitHub's, and internal/sync asks for the GitHub client by name when it needs
+// them.
 package provider
 
 import (

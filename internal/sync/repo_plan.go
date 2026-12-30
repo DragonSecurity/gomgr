@@ -470,6 +470,12 @@ func (p *repoPlanner) planRepoLevelSettings() ([]util.Change, error) {
 	if err != nil {
 		return nil, err
 	}
+	immutable, immutableWarnings, err := planImmutableReleases(p.ctx, newImmutableReleasesFetcher(p.c), p.cfg, p.settings, p.repos)
+	if err != nil {
+		return nil, err
+	}
+	settings = append(settings, immutable...)
+	warnings = append(warnings, immutableWarnings...)
 	visibility, visWarnings := planRepoVisibility(p.cfg, p.settings, p.repos)
 	p.st.RepoWarnings = append(p.st.RepoWarnings,
 		warnHashAlgorithmMismatch(p.ctx, p.c.RepoHashAlgorithm, p.org, p.settings, p.repos)...)

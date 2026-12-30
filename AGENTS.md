@@ -290,8 +290,9 @@ This tool acts as a powerful automation agent that can modify organization membe
 forge. `internal/gh` implements it for GitHub and is where go-github types
 belong. `internal/sync` plans and applies against the interface.
 
-Rulesets and custom repository roles are GitHub's alone, so they are not in the
-interface: that code calls `requireGitHub` and uses GitHub's types directly.
+Rulesets, custom repository roles and immutable releases are GitHub's alone, so
+they are not in the interface: that code calls `requireGitHub` and uses GitHub's
+types directly.
 
 ## Contributing to Agent Development
 

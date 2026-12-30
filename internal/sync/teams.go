@@ -74,15 +74,16 @@ const (
 	// Before every write below: an archived repository rejects file, settings
 	// and topic changes, so a repository being un-archived this run has to stop
 	// being archived first or the rest of its plan fails.
-	precedenceRepoUnarchive      = 12
-	precedenceTeamRepoGrant      = 20
-	precedenceTeamMemberEnsure   = 30
-	precedenceRepoFileEnsure     = 40
-	precedenceRepoSettingsEnsure = 44
-	precedenceRepoTopicsEnsure   = 45
-	precedenceRepoTemplateEnsure = 46
-	precedenceRepoPinEnsure      = 47
-	precedenceRepoVisibility     = 48
+	precedenceRepoUnarchive         = 12
+	precedenceTeamRepoGrant         = 20
+	precedenceTeamMemberEnsure      = 30
+	precedenceRepoFileEnsure        = 40
+	precedenceRepoSettingsEnsure    = 44
+	precedenceRepoImmutableReleases = 44
+	precedenceRepoTopicsEnsure      = 45
+	precedenceRepoTemplateEnsure    = 46
+	precedenceRepoPinEnsure         = 47
+	precedenceRepoVisibility        = 48
 	// After every write above, for the mirror-image reason: archiving a
 	// repository this run has just written files to must not happen until those
 	// writes have landed.
@@ -784,6 +785,7 @@ func mergeRepoSettingsConfig(into, from config.RepoSettingsConfig, conflict func
 		{provider.SettingSecretScanningPushProtection, &into.SecretScanningPushProtection, from.SecretScanningPushProtection},
 		{provider.SettingSecretScanningValidityChecks, &into.SecretScanningValidityChecks, from.SecretScanningValidityChecks},
 		{provider.SettingDependabotSecurityUpdates, &into.DependabotSecurityUpdates, from.DependabotSecurityUpdates},
+		{settingImmutableReleases, &into.ImmutableReleases, from.ImmutableReleases},
 	}
 	for _, f := range fields {
 		if f.from == nil {

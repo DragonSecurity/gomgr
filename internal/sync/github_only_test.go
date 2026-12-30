@@ -10,6 +10,7 @@ import (
 
 	"github.com/DragonSecurity/gomgr/internal/config"
 	"github.com/DragonSecurity/gomgr/internal/provider"
+	"github.com/DragonSecurity/gomgr/internal/util"
 )
 
 // otherForge answers like GitHub but is not the GitHub client, which is all
@@ -59,5 +60,23 @@ func TestGitHubOnlyFeaturesAreRefusedElsewhere(t *testing.T) {
 				t.Fatalf("err = %v, want it to name %s", err, tt.want)
 			}
 		})
+	}
+}
+
+// Read only for a repository that exists and declares it, so a plan against an
+// empty organization does not reach it.
+func TestImmutableReleasesAreRefusedElsewhere(t *testing.T) {
+	want := featureImmutableReleases + " are only supported on GitHub"
+
+	_, err := newImmutableReleasesFetcher(otherForge{})(context.Background(), "myorg", "api")
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("read: err = %v, want %q", err, want)
+	}
+
+	err = applyImmutableReleasesEnsure(context.Background(), otherForge{}, util.Change{
+		Details: map[string]any{"org": "myorg", "repo": "api", settingImmutableReleases: true},
+	})
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("apply: err = %v, want %q", err, want)
 	}
 }

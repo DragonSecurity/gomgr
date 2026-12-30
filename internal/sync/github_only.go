@@ -9,8 +9,9 @@ import (
 
 // Features no provider but GitHub has, as named in the error for using one.
 const (
-	featureRulesets    = "rulesets"
-	featureCustomRoles = "custom repository roles"
+	featureRulesets          = "rulesets"
+	featureCustomRoles       = "custom repository roles"
+	featureImmutableReleases = "immutable releases"
 )
 
 // requireGitHub returns the GitHub client behind p, for the features that are
