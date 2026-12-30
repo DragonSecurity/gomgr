@@ -55,8 +55,9 @@ jobs:
           PKG="gomgr_${VERSION}_${{ matrix.goos }}_${{ matrix.goarch }}"
           mkdir -p "dist/${PKG}"
           cp build/* "dist/${PKG}/"
-          if [ -f README.md ]; then cp README.md "dist/${PKG}/"; fi
-          if [ -f LICENSE ]; then cp LICENSE "dist/${PKG}/"; fi
+          # Not guarded by a test for the file: that is how every release up to
+          # v0.10.0 went out without its license, looking for LICENSE.
+          cp README.md LICENSE.md "dist/${PKG}/"
           cd dist
           if [ "${{ matrix.goos }}" = "windows" ]; then
             zip -r "${PKG}.zip" "${PKG}"
