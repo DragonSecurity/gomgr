@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/DragonSecurity/gomgr/internal/config"
 	"github.com/DragonSecurity/gomgr/internal/gh"
@@ -22,6 +23,13 @@ import (
 // private key is passed by path, but a personal access token on argv is visible
 // in `ps` and lands in shell history, so GITHUB_TOKEN stays the only way in.
 func newClient(ctx context.Context, cfg *config.Root) (*gh.Client, error) {
+	// Before any credential is read: falling through would point a GitHub
+	// token at whichever GitHub organization shares the name.
+	if p := cfg.App.ResolvedProvider(); p != config.ProviderGitHub {
+		return nil, fmt.Errorf("provider %q can be validated but not synced yet; only %s is supported",
+			p, config.ProviderGitHub)
+	}
+
 	if appIDFlag != 0 {
 		cfg.App.AppID = appIDFlag
 	}

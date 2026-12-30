@@ -195,6 +195,8 @@ Agents are configured through YAML files in a config directory:
 ### `app.yaml` - Agent Settings
 Defines the target organization, authentication method, and behavioral flags:
 - Organization name
+- `provider`: `github` (default) or `forgejo`. Forgejo can be validated but not
+  yet synced; `sync` and `import` refuse it
 - GitHub App credentials or PAT
 - Warning flags for dry-run mode (unmanaged teams, members without teams, unmanaged repos, unmanaged custom roles, unmanaged owners, excess collaborators)
 - Optional enforcement features (remove members, delete teams, delete unmanaged repos, delete custom roles, create repos, default hash algorithm for created repos, demote unconfigured owners, revoke excess collaborators, skip archived repos)
@@ -242,6 +244,7 @@ Each file defines a team with:
 - **No Self-demotion**: The account a run authenticates as is never dropped from owner, because that cannot be undone through the API that did it
 - **Empty Owner List Is Inert**: An absent or empty `org.owners` disables owner management rather than emptying the owner set
 - **Hierarchy Validated Offline**: Unknown parents, cycles, more than one parent, and `secret` teams in a nesting are all refused at load rather than partway through an apply
+- **Mixed Permissions Refused for Forgejo**: with `provider: forgejo`, a team holding different permissions on different repositories fails validation, because a Forgejo team has one access level and gomgr will not guess which was meant
 - **Self-lockout Detection**: Warns when a ruleset would reject gomgr's own file-sync pushes, before the sync runs into it
 - **Report-only Rulesets**: `enforcement: evaluate` records what a new guard rail would have blocked without blocking it
 
