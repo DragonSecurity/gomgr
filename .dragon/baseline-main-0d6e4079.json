@@ -2,8 +2,8 @@
   "scorecard": {
     "project": "gomgr",
     "asset": "gomgr",
-    "timestamp": "2026-09-07T05:51:01.813492Z",
-    "commit": "b2feeb2a3a35c830b83ee8b50141683f97f40580",
+    "timestamp": "2026-12-30T03:02:40.908377Z",
+    "commit": "531db60cdb69c4087ef5e7edad7b0dac12df3de6",
     "branch": "main",
     "score": 100,
     "dimensions": {
@@ -13,6 +13,22 @@
         "assessed": false,
         "supported": false,
         "reason": "no engine configured for this dimension",
+        "counts": {
+          "critical": 0,
+          "high": 0,
+          "medium": 0,
+          "low": 0,
+          "info": 0,
+          "total": 0
+        },
+        "new": 0,
+        "worst_risk": 0
+      },
+      "ci": {
+        "name": "ci",
+        "score": 100,
+        "assessed": true,
+        "supported": true,
         "counts": {
           "critical": 0,
           "high": 0,
@@ -140,7 +156,7 @@
     "policy": {
       "blocking": 0,
       "warnings": 0,
-      "exempt": 2,
+      "exempt": 1,
       "errors": 0
     },
     "engines_run": [
@@ -148,6 +164,7 @@
       "opengrep",
       "osv",
       "trivy",
+      "zizmor",
       "supplychain"
     ],
     "engines_unavailable": [
@@ -168,11 +185,9 @@
     }
   },
   "fingerprints": [
-    "c077b5a2c5de4d085f1330cdd08211e3",
     "e9ce87e441cabbaa22ca9c742d30228f"
   ],
   "first_seen": {
-    "c077b5a2c5de4d085f1330cdd08211e3": "2026-09-06T14:35:17.891803Z",
     "e9ce87e441cabbaa22ca9c742d30228f": "2026-09-06T14:35:17.891803Z"
   }
 }
